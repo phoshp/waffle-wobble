@@ -3,11 +3,11 @@ import * as THREE from 'three';
 import { TOPPINGS } from '../data/catalog';
 import type { ToppingId } from '../types';
 import { PLATE_HOME } from './scene';
+import { SpringValue, SpringVec3 } from './springs';
+import { createHeroToppingMesh } from './toppingModels';
 
-const GRAVITY = -14;
+const GRAVITY = -16;
 const FIXED_DT = 1 / 60;
-const ARC_DOT_COUNT = 12;
-const LAUNCH_ORIGIN = new THREE.Vector3(0.2, 0.56, 1.72);
 
 interface ToppingEntity {
   id: ToppingId;
@@ -15,10 +15,11 @@ interface ToppingEntity {
   mesh: THREE.Group;
   radius: number;
   height: number;
-  countedLanding: boolean;
+  stuckOnWaffle: boolean;
   hitPlayed: boolean;
-  onWaffle: boolean;
   age: number;
+  squashSpring: SpringValue;
+  wobblePhase: number;
 }
 
 interface StarParticle {
@@ -33,6 +34,13 @@ interface FlungExtra {
   mesh: THREE.Object3D;
 }
 
+/**
+ * Tactile physics-based drag-and-drop & wobble-stick topping system:
+ *  - Grab hero-sculpted toppings directly out of ceramic bowls on the counter
+ *  - Drag smoothly with spring weight-inertia + soft drop reticle projected onto the waffle
+ *  - Drop with gravity -> juicy squash-and-stretch bounce -> STICK magnetically onto waffle or stacked toppings!
+ *  - Dragging onto the customer's face still triggers hilarious BONK sticking!
+ */
 export class ToppingPhysicsSystem {
   public readonly world: CANNON.World;
   public faceBonks = 0;
@@ -48,30 +56,34 @@ export class ToppingPhysicsSystem {
   private entities: ToppingEntity[] = [];
   private flungExtras: FlungExtra[] = [];
   private stars: StarParticle[] = [];
-  private starGeo = new THREE.OctahedronGeometry(0.048, 0);
+  private starGeo = new THREE.OctahedronGeometry(0.044, 0);
 
-  // Aim preview
-  private readonly arcDots: THREE.Mesh[] = [];
-  private readonly heldGroup: THREE.Group;
-  private heldMesh: THREE.Group | null = null;
-  private heldId: ToppingId | null = null;
-  private isAiming = false;
-  private aimVelocity = new THREE.Vector3(0.2, 3.3, -2.6);
+  // Active dragged topping state
+  private grabbedId: ToppingId | null = null;
+  private grabbedMesh: THREE.Group | null = null;
+  private grabSpring = new SpringVec3(new THREE.Vector3(), 260, 22);
+  private hoveringCustomerFace = false;
 
-  // Dynamic customer face collider sphere
-  private customerHeadCenter = new THREE.Vector3(0, 1.38, -1.16);
-  private customerHeadRadius = 0.44;
+  // Crisp glowing drop reticle projected directly under the grabbed topping
+  private readonly dropReticle: THREE.Mesh;
+  private readonly dropReticleMat: THREE.MeshBasicMaterial;
+
+  // Customer face bonk sphere
+  private customerHeadCenter = new THREE.Vector3(0, 1.3, -1.52);
   private customerActive = false;
 
   // Dynamic waffle info
   private waffleTopY = PLATE_HOME.y + 0.14;
   private waffleRadius = 0.34;
   private waffleActive = false;
+  private stickyUpgrade = false;
 
   private accumulator = 0;
+  private towerWobbleAmp = 0;
+  private elapsed = 0;
 
-  public onToppingWhoosh?: () => void;
-  public onToppingBounce?: (onWaffle: boolean) => void;
+  public onToppingPickup?: () => void;
+  public onToppingStick?: (id: ToppingId) => void;
   public onToppingSplat?: () => void;
   public onFaceBonk?: (toppingId: ToppingId, mesh: THREE.Group, localHitWorld: THREE.Vector3) => void;
 
@@ -88,12 +100,12 @@ export class ToppingPhysicsSystem {
     this.toppingMat = new CANNON.Material('topping');
 
     this.contactMat = new CANNON.ContactMaterial(this.counterMat, this.toppingMat, {
-      friction: 0.72,
-      restitution: 0.28,
+      friction: 0.9,
+      restitution: 0.18,
     });
     this.toppingSelfMat = new CANNON.ContactMaterial(this.toppingMat, this.toppingMat, {
-      friction: 0.85,
-      restitution: 0.18,
+      friction: 1.0,
+      restitution: 0.12,
     });
     this.world.addContactMaterial(this.contactMat);
     this.world.addContactMaterial(this.toppingSelfMat);
@@ -101,8 +113,8 @@ export class ToppingPhysicsSystem {
     // Countertop static slab (top at y = 0)
     const counterBody = new CANNON.Body({
       type: CANNON.Body.STATIC,
-      shape: new CANNON.Box(new CANNON.Vec3(2.4, 0.2, 1.25)),
-      position: new CANNON.Vec3(0, -0.2, 0.1),
+      shape: new CANNON.Box(new CANNON.Vec3(2.4, 0.2, 1.6)),
+      position: new CANNON.Vec3(0, -0.2, 0.7),
       material: this.counterMat,
     });
     this.world.addBody(counterBody);
@@ -110,47 +122,36 @@ export class ToppingPhysicsSystem {
     // Plate static cylinder collider
     this.plateBody = new CANNON.Body({
       type: CANNON.Body.STATIC,
-      shape: new CANNON.Cylinder(0.45, 0.38, 0.06, 16),
-      position: new CANNON.Vec3(PLATE_HOME.x, PLATE_HOME.y - 0.002, PLATE_HOME.z),
+      shape: new CANNON.Cylinder(0.42, 0.36, 0.05, 16),
+      position: new CANNON.Vec3(PLATE_HOME.x, PLATE_HOME.y + 0.006, PLATE_HOME.z),
       material: this.counterMat,
     });
     this.world.addBody(this.plateBody);
 
-    // Waffle cylinder collider (enabled once waffle lands on plate)
+    // Waffle cylinder collider (parked underground until waffle lands)
     this.waffleBody = new CANNON.Body({
       type: CANNON.Body.STATIC,
       shape: new CANNON.Cylinder(0.34, 0.34, 0.12, 16),
-      position: new CANNON.Vec3(PLATE_HOME.x, -10, PLATE_HOME.z), // parked underground until active
+      position: new CANNON.Vec3(PLATE_HOME.x, -10, PLATE_HOME.z),
       material: this.counterMat,
     });
     this.world.addBody(this.waffleBody);
 
-    // Held topping preview group at bottom center
-    this.heldGroup = new THREE.Group();
-    this.heldGroup.position.copy(LAUNCH_ORIGIN);
-    this.heldGroup.visible = false;
-    this.scene.add(this.heldGroup);
-
-    // Soft glowing cream parabolic trajectory dots
-    const dotGeo = new THREE.SphereGeometry(0.036, 8, 6);
-    for (let i = 0; i < ARC_DOT_COUNT; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: '#FFF9EC',
-        transparent: true,
-        opacity: 0.9 - (i / ARC_DOT_COUNT) * 0.55,
-      });
-      const dot = new THREE.Mesh(dotGeo, mat);
-      dot.visible = false;
-      this.scene.add(dot);
-      this.arcDots.push(dot);
-    }
+    // Soft drop-target shadow ring so players see exact placement over waffle!
+    this.dropReticleMat = new THREE.MeshBasicMaterial({
+      color: '#4F9E48',
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+    });
+    this.dropReticle = new THREE.Mesh(new THREE.RingGeometry(0.085, 0.135, 28), this.dropReticleMat);
+    this.dropReticle.rotation.x = -Math.PI / 2;
+    this.dropReticle.visible = false;
+    this.scene.add(this.dropReticle);
   }
 
   public setStickyPlate(enabled: boolean): void {
-    this.contactMat.friction = enabled ? 1.15 : 0.72;
-    this.contactMat.restitution = enabled ? 0.1 : 0.28;
-    this.toppingSelfMat.friction = enabled ? 1.25 : 0.85;
-    this.toppingSelfMat.restitution = enabled ? 0.08 : 0.18;
+    this.stickyUpgrade = enabled;
   }
 
   public setWaffleCollider(active: boolean, radius: number, thickness: number, topY: number): void {
@@ -172,247 +173,122 @@ export class ToppingPhysicsSystem {
     this.world.addBody(this.waffleBody);
   }
 
-  public setCustomerHead(active: boolean, center: THREE.Vector3, radius = 0.44): void {
+  public setCustomerHead(active: boolean, center: THREE.Vector3): void {
     this.customerActive = active;
     this.customerHeadCenter.copy(center);
-    this.customerHeadRadius = radius;
   }
 
-  public setHeldTopping(id: ToppingId | null): void {
-    if (this.heldMesh) {
-      this.heldGroup.remove(this.heldMesh);
-      this.heldMesh = null;
-    }
-    this.heldId = id;
-    if (!id) {
-      this.heldGroup.visible = false;
-      this.hideArc();
-      this.isAiming = false;
+  /* ==================== PHYSICAL DRAG & DROP ==================== */
+
+  public beginGrab(id: ToppingId, startWorld: THREE.Vector3): void {
+    this.cancelGrab();
+    this.grabbedId = id;
+    this.hoveringCustomerFace = false;
+
+    const mesh = createHeroToppingMesh(id, 1.08);
+    const liftPos = new THREE.Vector3(startWorld.x, Math.max(0.45, this.waffleTopY + 0.42), startWorld.z);
+    mesh.position.copy(liftPos);
+    this.scene.add(mesh);
+    this.grabbedMesh = mesh;
+    this.grabSpring.snap(liftPos);
+    this.dropReticle.visible = true;
+    this.onToppingPickup?.();
+  }
+
+  public moveGrab(worldPt: THREE.Vector3, screenNormY: number): void {
+    if (!this.grabbedId || !this.grabbedMesh) return;
+
+    // If user drags up into the customer window band, float topping right in front of customer's nose!
+    if (this.customerActive && screenNormY < 0.38 && Math.abs(worldPt.x) < 0.85) {
+      this.hoveringCustomerFace = true;
+      this.grabSpring.target.set(
+        THREE.MathUtils.clamp(worldPt.x * 0.75, -0.45, 0.45),
+        this.customerHeadCenter.y + (0.34 - screenNormY) * 1.1,
+        this.customerHeadCenter.z + 0.55,
+      );
+      this.dropReticle.visible = false;
       return;
     }
-    this.heldMesh = this.createToppingMesh(id);
-    this.heldMesh.scale.setScalar(1.2);
-    this.heldGroup.add(this.heldMesh);
-    this.heldGroup.position.copy(LAUNCH_ORIGIN);
-    this.heldGroup.visible = true;
+
+    this.hoveringCustomerFace = false;
+    const x = THREE.MathUtils.clamp(worldPt.x, -1.25, 1.25);
+    const z = THREE.MathUtils.clamp(worldPt.z, -0.65, 1.72);
+    const hoverY = this.waffleActive ? this.waffleTopY + 0.44 : 0.48;
+    this.grabSpring.target.set(x, hoverY, z);
+
+    // Project drop reticle cleanly onto waffle or counter directly underneath
+    const dist = Math.hypot(x - PLATE_HOME.x, z - PLATE_HOME.z);
+    const overWaffle = this.waffleActive && dist <= this.waffleRadius + 0.08;
+    this.dropReticle.visible = true;
+    this.dropReticle.position.set(x, overWaffle ? this.waffleTopY + 0.032 : 0.03, z);
+    this.dropReticleMat.color.set(overWaffle ? '#4F9E48' : '#C46344');
   }
 
-  public createToppingMesh(id: ToppingId): THREE.Group {
-    const def = TOPPINGS[id];
-    const g = new THREE.Group();
+  public releaseGrab(): boolean {
+    if (!this.grabbedId || !this.grabbedMesh) return false;
+    const id = this.grabbedId;
+    const dropPos = this.grabbedMesh.position.clone();
+    const wasFaceHover = this.hoveringCustomerFace;
 
-    switch (id) {
-      case 'butter': {
-        const pat = new THREE.Mesh(
-          new THREE.BoxGeometry(0.18, 0.08, 0.18),
-          new THREE.MeshStandardMaterial({ color: def.primaryColor, roughness: 0.35 }),
-        );
-        pat.castShadow = true;
-        pat.receiveShadow = true;
-        g.add(pat);
-        break;
-      }
-      case 'strawberry': {
-        const cone = new THREE.Mesh(
-          new THREE.ConeGeometry(0.11, 0.18, 12),
-          new THREE.MeshStandardMaterial({ color: def.primaryColor, roughness: 0.42 }),
-        );
-        cone.rotation.x = Math.PI;
-        cone.castShadow = true;
-        g.add(cone);
-        const cap = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.08, 0.04, 0.03, 7),
-          new THREE.MeshStandardMaterial({ color: def.accentColor, roughness: 0.65 }),
-        );
-        cap.position.y = 0.095;
-        g.add(cap);
-        break;
-      }
-      case 'whipped_cream': {
-        const creamMat = new THREE.MeshStandardMaterial({ color: def.primaryColor, roughness: 0.65 });
-        const b1 = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 8), creamMat);
-        b1.scale.set(1.1, 0.65, 1.1);
-        b1.position.y = -0.02;
-        b1.castShadow = true;
-        const b2 = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), creamMat);
-        b2.position.y = 0.05;
-        const b3 = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.09, 8), creamMat);
-        b3.position.y = 0.12;
-        g.add(b1, b2, b3);
-        break;
-      }
-      case 'blueberry': {
-        const berry = new THREE.Mesh(
-          new THREE.SphereGeometry(0.095, 12, 10),
-          new THREE.MeshStandardMaterial({ color: def.primaryColor, roughness: 0.36 }),
-        );
-        berry.scale.set(1, 0.85, 1);
-        berry.castShadow = true;
-        g.add(berry);
-        const crown = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.03, 0.04, 0.02, 6),
-          new THREE.MeshStandardMaterial({ color: def.accentColor }),
-        );
-        crown.position.y = 0.08;
-        g.add(crown);
-        break;
-      }
-      case 'banana': {
-        const slice = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.13, 0.13, 0.06, 16),
-          new THREE.MeshStandardMaterial({ color: def.primaryColor, roughness: 0.55 }),
-        );
-        slice.castShadow = true;
-        const peel = new THREE.Mesh(
-          new THREE.TorusGeometry(0.13, 0.015, 6, 16),
-          new THREE.MeshStandardMaterial({ color: def.accentColor, roughness: 0.6 }),
-        );
-        peel.rotation.x = Math.PI / 2;
-        g.add(slice, peel);
-        break;
-      }
-      case 'ice_cream': {
-        const scoop = new THREE.Mesh(
-          new THREE.SphereGeometry(0.16, 16, 12),
-          new THREE.MeshStandardMaterial({ color: def.primaryColor, roughness: 0.62 }),
-        );
-        scoop.position.y = 0.02;
-        scoop.castShadow = true;
-        const rim = new THREE.Mesh(
-          new THREE.TorusGeometry(0.13, 0.04, 8, 14),
-          new THREE.MeshStandardMaterial({ color: def.accentColor, roughness: 0.65 }),
-        );
-        rim.rotation.x = Math.PI / 2;
-        rim.position.y = -0.04;
-        g.add(scoop, rim);
-        break;
-      }
-      case 'fried_egg': {
-        const white = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.17, 0.18, 0.038, 16),
-          new THREE.MeshStandardMaterial({ color: def.primaryColor, roughness: 0.45 }),
-        );
-        white.scale.set(1.12, 1, 0.92);
-        white.castShadow = true;
-        const yolk = new THREE.Mesh(
-          new THREE.SphereGeometry(0.075, 12, 10),
-          new THREE.MeshStandardMaterial({ color: def.accentColor, roughness: 0.18 }),
-        );
-        yolk.scale.set(1, 0.65, 1);
-        yolk.position.set(0.02, 0.03, 0);
-        g.add(white, yolk);
-        break;
-      }
-      case 'cheese_wedge': {
-        const shape = new THREE.Shape();
-        shape.moveTo(-0.14, -0.1);
-        shape.lineTo(0.15, -0.04);
-        shape.lineTo(-0.08, 0.14);
-        shape.closePath();
-        const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.1, bevelEnabled: false });
-        geo.center();
-        const wedge = new THREE.Mesh(
-          geo,
-          new THREE.MeshStandardMaterial({ color: def.primaryColor, roughness: 0.5 }),
-        );
-        wedge.rotation.x = Math.PI / 2;
-        wedge.castShadow = true;
-        g.add(wedge);
-        break;
-      }
-      case 'mystery_sprinkles': {
-        const colors = [0xff89b5, 0x7fd8be, 0xffd166, 0xa29bfe];
-        for (let i = 0; i < 6; i++) {
-          const sp = new THREE.Mesh(
-            new THREE.CapsuleGeometry(0.03, 0.08, 4, 6),
-            new THREE.MeshStandardMaterial({
-              color: colors[i % colors.length],
-              emissive: colors[i % colors.length],
-              emissiveIntensity: 0.2,
-              roughness: 0.25,
-            }),
-          );
-          const a = (i / 6) * Math.PI * 2;
-          sp.position.set(Math.cos(a) * 0.065, ((i % 2) - 0.5) * 0.03, Math.sin(a) * 0.065);
-          sp.rotation.set(a, a * 0.7, 0.9);
-          sp.castShadow = true;
-          g.add(sp);
-        }
-        break;
-      }
+    // If released right over the customer's face, BONK them hilariously!
+    if (wasFaceHover && this.customerActive) {
+      const bonkMesh = this.grabbedMesh;
+      this.scene.remove(bonkMesh);
+      this.grabbedMesh = null;
+      this.grabbedId = null;
+      this.dropReticle.visible = false;
+      this.hoveringCustomerFace = false;
+
+      this.faceBonks += 1;
+      const hitPos = this.customerHeadCenter.clone().add(
+        new THREE.Vector3(
+          THREE.MathUtils.clamp(dropPos.x - this.customerHeadCenter.x, -0.25, 0.25),
+          THREE.MathUtils.clamp(dropPos.y - this.customerHeadCenter.y, -0.15, 0.22),
+          0.36,
+        ),
+      );
+      this.spawnStarBurst(hitPos);
+      this.onFaceBonk?.(id, bonkMesh, hitPos);
+      return true;
     }
 
-    return g;
-  }
-
-  public beginAim(): void {
-    if (!this.heldId) return;
-    this.isAiming = true;
-    this.updateAim(0, -85);
-  }
-
-  public updateAim(dragDx: number, dragDy: number): void {
-    if (!this.isAiming || !this.heldId) return;
-
-    const upward = Math.max(0, -dragDy);
-    const strength = THREE.MathUtils.clamp(upward / 215, 0.06, 1.32);
-
-    // Comfortable rightward default toward plate; horizontal drag steers cleanly between customer & plate
-    const vx = THREE.MathUtils.clamp(dragDx / 86 + 0.36, -2.5, 2.7);
-    const vz = THREE.MathUtils.lerp(-1.15, -4.45, strength);
-    const vy = THREE.MathUtils.lerp(2.05, 5.25, strength);
-
-    this.aimVelocity.set(vx, vy, vz);
-    this.heldGroup.position.set(
-      LAUNCH_ORIGIN.x + THREE.MathUtils.clamp(dragDx * 0.0022, -0.35, 0.35),
-      LAUNCH_ORIGIN.y - Math.min(upward * 0.0005, 0.08),
-      LAUNCH_ORIGIN.z,
-    );
-
-    const p0 = this.heldGroup.position;
-    for (let i = 0; i < ARC_DOT_COUNT; i++) {
-      const t = (i + 1) * 0.065;
-      const x = p0.x + this.aimVelocity.x * t;
-      const y = p0.y + this.aimVelocity.y * t + 0.5 * GRAVITY * t * t;
-      const z = p0.z + this.aimVelocity.z * t;
-      this.arcDots[i].position.set(x, y, z);
-      this.arcDots[i].visible = y > 0.02;
+    // If dropped back down over the front bowl rack, gently cancel without littering
+    if (dropPos.z > 1.05) {
+      this.cancelGrab();
+      return false;
     }
-  }
 
-  public releaseThrow(): boolean {
-    if (!this.isAiming || !this.heldId) return false;
-    this.isAiming = false;
-    this.hideArc();
+    // Convert grabbed mesh into a live physics body falling straight where aimed!
+    const mesh = this.grabbedMesh;
+    mesh.scale.setScalar(1.0);
+    mesh.rotation.set(0, (Math.random() - 0.5) * 0.8, 0);
+    this.grabbedMesh = null;
+    this.grabbedId = null;
+    this.dropReticle.visible = false;
 
-    const id = this.heldId;
     const def = TOPPINGS[id];
-    const startPos = this.heldGroup.position.clone();
-
-    const mesh = this.createToppingMesh(id);
-    mesh.position.copy(startPos);
-    this.scene.add(mesh);
-
     const shape =
       id === 'butter' || id === 'cheese_wedge'
-        ? new CANNON.Box(new CANNON.Vec3(def.radius * 0.72, def.height * 0.52, def.radius * 0.72))
-        : new CANNON.Cylinder(def.radius * 0.85, def.radius * 0.85, def.height, 10);
+        ? new CANNON.Box(new CANNON.Vec3(def.radius * 0.65, def.height * 0.45, def.radius * 0.65))
+        : new CANNON.Cylinder(def.radius * 0.78, def.radius * 0.78, def.height * 0.9, 10);
+
+    // Subtle carryover horizontal momentum (strictly clamped so drops stay super accurate!)
+    const vx = THREE.MathUtils.clamp(this.grabSpring.velocity.x * 0.08, -0.45, 0.45);
+    const vz = THREE.MathUtils.clamp(this.grabSpring.velocity.z * 0.08, -0.45, 0.45);
 
     const body = new CANNON.Body({
       mass: def.mass,
       shape,
-      position: new CANNON.Vec3(startPos.x, startPos.y, startPos.z),
-      velocity: new CANNON.Vec3(this.aimVelocity.x, this.aimVelocity.y, this.aimVelocity.z),
+      position: new CANNON.Vec3(dropPos.x, dropPos.y, dropPos.z),
+      velocity: new CANNON.Vec3(vx, -0.65, vz),
       angularVelocity: new CANNON.Vec3(
-        (Math.random() - 0.5) * 7,
-        (Math.random() - 0.5) * 5,
-        (Math.random() - 0.5) * 7,
+        (Math.random() - 0.5) * 1.4,
+        (Math.random() - 0.5) * 2.0,
+        (Math.random() - 0.5) * 1.4,
       ),
       material: this.toppingMat,
-      linearDamping: 0.14,
-      angularDamping: 0.32,
-      sleepSpeedLimit: 0.18,
-      sleepTimeLimit: 0.5,
+      linearDamping: 0.22,
+      angularDamping: 0.5,
     });
 
     const entity: ToppingEntity = {
@@ -421,63 +297,97 @@ export class ToppingPhysicsSystem {
       mesh,
       radius: def.radius,
       height: def.height,
-      countedLanding: false,
+      stuckOnWaffle: false,
       hitPlayed: false,
-      onWaffle: false,
       age: 0,
+      squashSpring: new SpringValue(0, 290, 15),
+      wobblePhase: Math.random() * Math.PI * 2,
     };
 
     body.addEventListener('collide', () => {
-      if (!entity.hitPlayed && entity.age > 0.08) {
-        entity.hitPlayed = true;
-        const dist = Math.hypot(body.position.x - PLATE_HOME.x, body.position.z - PLATE_HOME.z);
-        const landedOnWaffle =
-          this.waffleActive && dist <= this.waffleRadius + 0.14 && body.position.y >= this.waffleTopY - 0.08;
-        if (landedOnWaffle) {
-          this.onToppingBounce?.(true);
-        } else {
-          this.onToppingSplat?.();
-        }
+      if (entity.hitPlayed || entity.age < 0.03) return;
+      entity.hitPlayed = true;
+
+      const dist = Math.hypot(body.position.x - PLATE_HOME.x, body.position.z - PLATE_HOME.z);
+      const stickRadius = this.waffleRadius + (this.stickyUpgrade ? 0.14 : 0.09);
+      const landedOnWaffle =
+        this.waffleActive && dist <= stickRadius && body.position.y >= this.waffleTopY - 0.09;
+
+      if (landedOnWaffle) {
+        // STICK cleanly onto the waffle / topping tower with juicy squash-and-stretch wobble!
+        entity.stuckOnWaffle = true;
+        body.type = CANNON.Body.STATIC;
+        body.mass = 0;
+        body.updateMassProperties();
+        body.velocity.set(0, 0, 0);
+        body.angularVelocity.set(0, 0, 0);
+
+        // Gently upright tilted piece so it looks nestled naturally into the waffle pockets
+        const euler = new THREE.Euler().setFromQuaternion(
+          new THREE.Quaternion(
+            body.quaternion.x,
+            body.quaternion.y,
+            body.quaternion.z,
+            body.quaternion.w,
+          ),
+        );
+        const upright = new THREE.Quaternion().setFromEuler(
+          new THREE.Euler(
+            THREE.MathUtils.clamp(euler.x, -0.25, 0.25),
+            euler.y,
+            THREE.MathUtils.clamp(euler.z, -0.25, 0.25),
+          ),
+        );
+        body.quaternion.set(upright.x, upright.y, upright.z, upright.w);
+
+        entity.squashSpring.impulse(-3.4);
+        this.towerWobbleAmp = Math.min(0.11, this.towerWobbleAmp + 0.055);
+        this.onToppingStick?.(entity.id);
+      } else {
+        entity.squashSpring.impulse(-2.1);
+        this.onToppingSplat?.();
       }
     });
 
     this.world.addBody(body);
     this.entities.push(entity);
-    this.onToppingWhoosh?.();
-
-    // Reset held topping visual back to ready position
-    this.heldGroup.position.copy(LAUNCH_ORIGIN);
     return true;
   }
 
-  public cancelAim(): void {
-    this.isAiming = false;
-    this.hideArc();
-    this.heldGroup.position.copy(LAUNCH_ORIGIN);
+  public cancelGrab(): void {
+    if (this.grabbedMesh) {
+      this.scene.remove(this.grabbedMesh);
+      this.grabbedMesh = null;
+    }
+    this.grabbedId = null;
+    this.hoveringCustomerFace = false;
+    this.dropReticle.visible = false;
   }
 
-  private hideArc(): void {
-    for (const d of this.arcDots) {
-      d.visible = false;
-    }
+  public getGrabbedWorldPos(): THREE.Vector3 | null {
+    return this.grabbedMesh ? this.grabbedMesh.position.clone() : null;
+  }
+
+  public isGrabbing(): boolean {
+    return this.grabbedId !== null;
   }
 
   private spawnStarBurst(pos: THREE.Vector3): void {
     const colors = [0xffd166, 0xfff8dc, 0xff896b];
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < 8; i++) {
       const m = new THREE.Mesh(
         this.starGeo,
         new THREE.MeshBasicMaterial({ color: colors[i % colors.length] }),
       );
       m.position.copy(pos);
       this.scene.add(m);
-      const ang = (i / 7) * Math.PI * 2;
+      const ang = (i / 8) * Math.PI * 2;
       this.stars.push({
         mesh: m,
         vel: new THREE.Vector3(
-          Math.cos(ang) * (1.1 + Math.random() * 0.8),
-          1.4 + Math.random() * 1.1,
-          Math.sin(ang) * 0.8 + 0.6,
+          Math.cos(ang) * (1.0 + Math.random() * 0.7),
+          1.3 + Math.random() * 1.0,
+          Math.sin(ang) * 0.7 + 0.5,
         ),
         age: 0,
         maxAge: 0.62,
@@ -495,43 +405,46 @@ export class ToppingPhysicsSystem {
     let maxH = 0;
 
     for (const e of this.entities) {
-      const dx = e.mesh.position.x - PLATE_HOME.x;
-      const dz = e.mesh.position.z - PLATE_HOME.z;
-      const dist = Math.hypot(dx, dz);
-      const isOn =
-        this.waffleActive &&
-        dist <= this.waffleRadius + 0.16 &&
-        e.mesh.position.y >= this.waffleTopY - 0.1 &&
-        e.mesh.position.y < 1.8;
-
-      if (isOn) {
+      if (e.stuckOnWaffle) {
         onWaffle.push(e.id);
         maxH = Math.max(maxH, e.mesh.position.y - this.waffleTopY + e.height * 0.5);
       } else {
-        missed++;
+        const dx = e.mesh.position.x - PLATE_HOME.x;
+        const dz = e.mesh.position.z - PLATE_HOME.z;
+        const dist = Math.hypot(dx, dz);
+        if (this.waffleActive && dist <= this.waffleRadius + 0.14 && e.mesh.position.y >= this.waffleTopY - 0.1) {
+          onWaffle.push(e.id);
+          maxH = Math.max(maxH, e.mesh.position.y - this.waffleTopY + e.height * 0.5);
+        } else {
+          missed++;
+        }
       }
     }
 
     return { toppingsOnWaffle: onWaffle, toppingsMissed: missed, maxStackHeight: maxH };
   }
 
-  /** Dramatic Cat reaction: flings the served plate, waffle & toppings sideways! */
+  /** Dramatic Cat disaster: converts stuck waffle toppings, waffle & plate into flying rigid bodies! */
   public flingPlateOffCounter(plateGroup: THREE.Group, waffleMesh: THREE.Object3D | null): void {
-    // Launch all active toppings wildly sideways
     for (const e of this.entities) {
+      if (e.body.type === CANNON.Body.STATIC) {
+        e.body.type = CANNON.Body.DYNAMIC;
+        e.body.mass = TOPPINGS[e.id].mass;
+        e.body.updateMassProperties();
+      }
+      e.stuckOnWaffle = false;
       e.body.wakeUp();
       e.body.velocity.set(
-        3.2 + Math.random() * 2.2,
-        2.8 + Math.random() * 1.5,
-        -0.6 + Math.random() * 1.2,
+        3.2 + Math.random() * 2.0,
+        2.9 + Math.random() * 1.4,
+        -0.5 + Math.random() * 1.0,
       );
       e.body.angularVelocity.set(6, 5, -9);
     }
 
-    // Launch plate as a flying rigid body
     const pBody = new CANNON.Body({
       mass: 1.4,
-      shape: new CANNON.Cylinder(0.45, 0.35, 0.06, 12),
+      shape: new CANNON.Cylinder(0.42, 0.35, 0.05, 12),
       position: new CANNON.Vec3(plateGroup.position.x, plateGroup.position.y + 0.04, plateGroup.position.z),
       velocity: new CANNON.Vec3(3.4, 2.35, 0.4),
       angularVelocity: new CANNON.Vec3(4, 2, -8),
@@ -542,7 +455,7 @@ export class ToppingPhysicsSystem {
     if (waffleMesh) {
       const wBody = new CANNON.Body({
         mass: 0.9,
-        shape: new CANNON.Cylinder(this.waffleRadius, this.waffleRadius, 0.12, 12),
+        shape: new CANNON.Cylinder(this.waffleRadius, this.waffleRadius, 0.11, 12),
         position: new CANNON.Vec3(waffleMesh.position.x, waffleMesh.position.y + 0.08, waffleMesh.position.z),
         velocity: new CANNON.Vec3(3.1, 3.0, 0.2),
         angularVelocity: new CANNON.Vec3(-6, 4, -7),
@@ -554,8 +467,7 @@ export class ToppingPhysicsSystem {
 
   public shiftWaffleToppings(dx: number, dz: number): void {
     for (const e of this.entities) {
-      const d = Math.hypot(e.body.position.x - PLATE_HOME.x, e.body.position.z - PLATE_HOME.z);
-      if (d <= this.waffleRadius + 0.18 && e.body.position.y >= this.waffleTopY - 0.1) {
+      if (e.stuckOnWaffle) {
         e.body.position.x += dx;
         e.body.position.z += dz;
         e.mesh.position.x += dx;
@@ -565,6 +477,7 @@ export class ToppingPhysicsSystem {
   }
 
   public clearAll(): void {
+    this.cancelGrab();
     for (const e of this.entities) {
       this.world.removeBody(e.body);
       this.scene.remove(e.mesh);
@@ -575,9 +488,11 @@ export class ToppingPhysicsSystem {
     }
     this.flungExtras = [];
     this.faceBonks = 0;
+    this.towerWobbleAmp = 0;
   }
 
   public update(dt: number): void {
+    this.elapsed += dt;
     const clamped = Math.min(dt, 0.05);
     this.accumulator += clamped;
     let steps = 0;
@@ -587,16 +502,40 @@ export class ToppingPhysicsSystem {
       steps++;
     }
 
-    // Gentle hover bob on held topping
-    if (this.heldGroup.visible && !this.isAiming && this.heldMesh) {
-      this.heldMesh.rotation.y += dt * 1.1;
+    // Update grabbed topping with spring lag & tactile weight-inertia tilt!
+    if (this.grabbedMesh) {
+      this.grabSpring.update(dt);
+      this.grabbedMesh.position.copy(this.grabSpring.value);
+      const vx = this.grabSpring.velocity.x;
+      const vz = this.grabSpring.velocity.z;
+      this.grabbedMesh.rotation.z = THREE.MathUtils.clamp(-vx * 0.08, -0.45, 0.45);
+      this.grabbedMesh.rotation.x = THREE.MathUtils.clamp(vz * 0.07, -0.4, 0.4);
+      this.grabbedMesh.rotation.y += dt * 0.85;
     }
 
-    // Sync toppings + check face-bonk sphere
+    // Decay global stack wobble smoothly
+    this.towerWobbleAmp *= Math.exp(-dt * 4.5);
+
+    // Sync physics bodies + squash-and-stretch + live stack wobble!
     for (let i = this.entities.length - 1; i >= 0; i--) {
       const e = this.entities[i];
       e.age += dt;
-      e.mesh.position.set(e.body.position.x, e.body.position.y, e.body.position.z);
+      const sq = e.squashSpring.update(dt);
+      e.mesh.scale.set(1 - sq * 0.1, 1 + sq * 0.14, 1 - sq * 0.1);
+
+      let wobbleX = 0;
+      let wobbleZ = 0;
+      if (e.stuckOnWaffle && this.towerWobbleAmp > 0.002) {
+        const hFactor = Math.max(0, e.body.position.y - this.waffleTopY);
+        wobbleX = Math.sin(this.elapsed * 18 + e.wobblePhase) * this.towerWobbleAmp * (0.2 + hFactor * 1.4);
+        wobbleZ = Math.cos(this.elapsed * 16 + e.wobblePhase) * this.towerWobbleAmp * (0.2 + hFactor * 1.4);
+      }
+
+      e.mesh.position.set(
+        e.body.position.x + wobbleX,
+        e.body.position.y,
+        e.body.position.z + wobbleZ,
+      );
       e.mesh.quaternion.set(
         e.body.quaternion.x,
         e.body.quaternion.y,
@@ -604,22 +543,6 @@ export class ToppingPhysicsSystem {
         e.body.quaternion.w,
       );
 
-      // Face-bonk detection while topping is airborne!
-      if (this.customerActive && e.age < 1.8 && e.body.velocity.z < -0.6) {
-        const distToHead = e.mesh.position.distanceTo(this.customerHeadCenter);
-        if (distToHead <= this.customerHeadRadius + e.radius * 0.65) {
-          this.faceBonks += 1;
-          const hitPos = e.mesh.position.clone();
-          this.world.removeBody(e.body);
-          this.scene.remove(e.mesh);
-          this.entities.splice(i, 1);
-          this.spawnStarBurst(hitPos);
-          this.onFaceBonk?.(e.id, e.mesh, hitPos);
-          continue;
-        }
-      }
-
-      // Cull anything that fell way off counter
       if (e.body.position.y < -3.5) {
         this.world.removeBody(e.body);
         this.scene.remove(e.mesh);
@@ -627,7 +550,6 @@ export class ToppingPhysicsSystem {
       }
     }
 
-    // Sync flung plate/waffle during Cat disaster
     for (const fx of this.flungExtras) {
       fx.mesh.position.set(fx.body.position.x, fx.body.position.y, fx.body.position.z);
       fx.mesh.quaternion.set(
@@ -638,7 +560,6 @@ export class ToppingPhysicsSystem {
       );
     }
 
-    // Update cartoon bonk stars
     for (let i = this.stars.length - 1; i >= 0; i--) {
       const s = this.stars[i];
       s.age += dt;
@@ -648,7 +569,7 @@ export class ToppingPhysicsSystem {
         this.stars.splice(i, 1);
         continue;
       }
-      s.vel.y -= 5.2 * dt;
+      s.vel.y -= 5.4 * dt;
       s.mesh.position.addScaledVector(s.vel, dt);
       s.mesh.rotation.x += dt * 7;
       s.mesh.rotation.y += dt * 9;

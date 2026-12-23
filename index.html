@@ -12,7 +12,7 @@
     <title>Waffle Wobble — Cozy 3D Waffle Café</title>
     <meta
       name="description"
-      content="Waffle Wobble is a cozy, slapstick 3D waffle café simulator. Pour batter, dodge burns, drizzle syrup, flick wobbly toppings, and serve quirky animal regulars!"
+      content="Waffle Wobble is a cozy, tactile 3D waffle café simulator. Grab ceramic pitchers, squeeze glossy syrup bottles, drag handcrafted toppings onto golden Belgian waffles, and serve quirky animal regulars!"
     />
     <link
       rel="icon"
@@ -34,7 +34,7 @@
       <canvas id="game-canvas" aria-label="Waffle Wobble 3D Kitchen"></canvas>
       <div class="sunlit-vignette" aria-hidden="true"></div>
 
-      <!-- Top Bar HUD -->
+      <!-- Minimal Top Bar HUD -->
       <header id="hud-top" class="hud-layer hidden" aria-label="Café Status">
         <div class="hud-pill hud-day-time">
           <span id="hud-day-label" class="hud-strong">Day 1</span>
@@ -62,7 +62,7 @@
         </div>
       </header>
 
-      <!-- Customer Order Bubble -->
+      <!-- Compact Customer Order Card -->
       <section
         id="order-bubble"
         class="order-bubble hidden"
@@ -85,7 +85,7 @@
       <!-- Comedy Stamp / Floating Reaction Toast -->
       <div id="comedy-toast" class="comedy-toast hidden" aria-live="assertive"></div>
 
-      <!-- Reaction Quote Banner (shown during serve reaction) -->
+      <!-- Reaction Quote Banner -->
       <section id="reaction-banner" class="reaction-banner hidden" aria-live="polite">
         <div id="reaction-stars" class="reaction-stars">★★★★★</div>
         <p id="reaction-text" class="reaction-text">"Pure waffle bliss!"</p>
@@ -93,68 +93,8 @@
         <div id="reaction-payout" class="reaction-payout">+18 coins</div>
       </section>
 
-      <!-- Contextual Iron Status Badge -->
-      <div id="iron-gauge" class="iron-gauge hidden" aria-label="Waffle iron meter">
-        <span id="iron-gauge-label" class="iron-gauge-label">Pour</span>
-        <div class="iron-gauge-track">
-          <div id="iron-gauge-sweet" class="iron-gauge-sweet"></div>
-          <div id="iron-gauge-fill" class="iron-gauge-fill"></div>
-        </div>
-      </div>
-
-      <!-- Bottom Action & Swipeable Ingredient Dock -->
-      <section id="hud-bottom" class="hud-bottom hidden" aria-label="Kitchen controls">
-        <!-- Diegetic Step Hint Pill -->
-        <div id="hint-pill" class="hint-pill hidden" aria-live="polite"></div>
-
-        <!-- Contextual One-Thumb Controls -->
-        <div id="context-controls" class="context-controls">
-          <button
-            id="btn-pigeon"
-            type="button"
-            class="action-btn action-btn-secondary hidden"
-            aria-label="Feed ruined waffle to under-counter pigeon"
-            title="Feed scraps to pigeon"
-          >
-            🐦 <span>Scraps</span>
-          </button>
-
-          <button
-            id="btn-iron-action"
-            type="button"
-            class="action-btn action-btn-primary hidden"
-            aria-label="Waffle iron action"
-          >
-            Hold to Pour
-          </button>
-
-          <button
-            id="btn-serve"
-            type="button"
-            class="action-btn action-btn-serve hidden"
-            aria-label="Ring bell and serve waffle"
-          >
-            🔔 <span>Serve!</span>
-          </button>
-        </div>
-
-        <!-- Batter Picker (shown before pouring) -->
-        <div id="batter-strip" class="tray-strip hidden" aria-label="Choose batter"></div>
-
-        <!-- Swipeable Syrups & Toppings Tray -->
-        <div id="ingredient-tray-wrap" class="tray-wrap hidden">
-          <div class="tray-mode-row">
-            <span id="tray-status-label" class="tray-status-label">Pick syrup or flick a topping</span>
-            <button id="btn-clear-tool" type="button" class="tray-clear-btn hidden">Done</button>
-          </div>
-          <div
-            id="ingredient-tray"
-            class="ingredient-tray"
-            role="listbox"
-            aria-label="Syrups and toppings"
-          ></div>
-        </div>
-      </section>
+      <!-- Ultra-minimal Non-Blocking Gesture Coach Pill (bottom edge, pointer-events: none) -->
+      <div id="hint-pill" class="hint-pill hidden" aria-live="polite"></div>
 
       <!-- Title Overlay -->
       <section id="screen-title" class="overlay-screen title-screen" aria-label="Title screen">
@@ -163,8 +103,8 @@
           <p class="title-kicker">Sunlit Counter Bakery</p>
           <h1 class="title-heading">Waffle Wobble</h1>
           <p class="title-sub">
-            Pour golden batter, drizzle wildly, flick wobbly toppings, and try not to bonk the
-            capybara.
+            Grab pitchers, pour golden waffles, squeeze maple ribbons, and stack cozy toppings right
+            on the counter.
           </p>
           <div class="title-actions">
             <button id="btn-play" type="button" class="primary-cta">Open Café</button>

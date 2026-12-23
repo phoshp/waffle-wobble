@@ -236,17 +236,17 @@ button:focus-visible {
   transform: scale(0.92);
 }
 
-/* ---------- ORDER BUBBLE ---------- */
+/* ---------- COMPACT ORDER BUBBLE ---------- */
 .order-bubble {
   position: absolute;
-  top: calc(max(10px, env(safe-area-inset-top)) + 48px);
+  top: calc(max(8px, env(safe-area-inset-top)) + 44px);
   left: 12px;
   right: 12px;
-  background: var(--cream-card);
+  background: rgba(250, 243, 230, 0.92);
   border: 1.5px solid var(--paper-edge);
-  border-radius: 18px;
-  padding: 8px 11px 9px;
-  box-shadow: 0 8px 20px var(--shadow-ink);
+  border-radius: 16px;
+  padding: 6px 10px 7px;
+  box-shadow: 0 7px 18px var(--shadow-ink);
   z-index: 9;
   pointer-events: none;
   animation: popIn 0.28s cubic-bezier(0.22, 1.35, 0.36, 1);
@@ -255,11 +255,11 @@ button:focus-visible {
 .order-bubble::after {
   content: '';
   position: absolute;
-  bottom: -7px;
+  bottom: -6px;
   left: 50%;
   transform: translateX(-50%) rotate(45deg);
-  width: 12px;
-  height: 12px;
+  width: 10px;
+  height: 10px;
   background: var(--paper);
   border-right: 1.5px solid var(--paper-edge);
   border-bottom: 1.5px solid var(--paper-edge);
@@ -270,7 +270,7 @@ button:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 2px;
+  margin-bottom: 1px;
 }
 
 .order-who {
@@ -283,12 +283,12 @@ button:focus-visible {
 .order-name {
   font-family: var(--font-serif);
   font-weight: 700;
-  font-size: 0.92rem;
+  font-size: 0.88rem;
   color: var(--ink);
 }
 
 .order-species {
-  font-size: 0.68rem;
+  font-size: 0.64rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -296,8 +296,8 @@ button:focus-visible {
 }
 
 .patience-wrap {
-  width: 68px;
-  height: 6px;
+  width: 64px;
+  height: 5px;
   background: #E8DAC3;
   border-radius: 999px;
   overflow: hidden;
@@ -314,27 +314,27 @@ button:focus-visible {
 
 .order-quote {
   font-family: var(--font-hand);
-  font-size: 1.08rem;
-  line-height: 1.05;
+  font-size: 0.98rem;
+  line-height: 1.02;
   color: var(--ink-soft);
-  margin-bottom: 6px;
+  margin-bottom: 4px;
 }
 
 .order-icons {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 4px;
 }
 
 .order-chip {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  padding: 3px 7px;
+  padding: 2px 6px;
   background: #F4E9D6;
   border: 1px solid var(--paper-edge);
   border-radius: 999px;
-  font-size: 0.7rem;
+  font-size: 0.66rem;
   font-weight: 700;
   color: var(--ink);
   transition: transform 0.16s ease, background 0.16s ease;
@@ -347,7 +347,7 @@ button:focus-visible {
 }
 
 .order-chip-emoji {
-  font-size: 0.85rem;
+  font-size: 0.8rem;
 }
 
 /* ---------- COMEDY TOAST & REACTION BANNER ---------- */
@@ -374,7 +374,7 @@ button:focus-visible {
 
 .reaction-banner {
   position: absolute;
-  top: calc(max(10px, env(safe-area-inset-top)) + 54px);
+  top: calc(max(10px, env(safe-area-inset-top)) + 52px);
   left: 16px;
   right: 16px;
   background: var(--cream-card);
@@ -440,22 +440,23 @@ button:focus-visible {
   font-size: 0.85rem;
 }
 
-/* ---------- HINT PILL & IRON GAUGE ---------- */
+/* ---------- SUBTLE GESTURE HINT PILL (BOTTOM EDGE) ---------- */
 .hint-pill {
-  position: relative;
-  align-self: center;
-  margin-bottom: -1px;
-  background: rgba(59, 43, 33, 0.88);
+  position: absolute;
+  bottom: max(10px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(59, 43, 33, 0.82);
   color: #FFF7E8;
-  padding: 5px 12px;
+  padding: 6px 14px;
   border-radius: 999px;
   font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.01em;
   white-space: nowrap;
   box-shadow: 0 5px 14px rgba(59, 43, 33, 0.22);
+  z-index: 12;
   pointer-events: none;
-  animation: bobHint 1.9s ease-in-out infinite;
 }
 
 .iron-gauge {

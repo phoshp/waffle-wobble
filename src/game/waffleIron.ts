@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { BATTERS } from '../data/catalog';
 import type { BatterId, DonenessState, IronState, PourQuality } from '../types';
 import { IRON_HOME, PLATE_HOME } from './scene';
-import { createWaffleGridBump } from './textures';
+import { SpringValue } from './springs';
+import { createContactShadowTexture, createDialFaceTexture, createWaffleCrumbBump } from './textures';
 
 interface SteamPuff {
   mesh: THREE.Mesh;
@@ -23,6 +24,188 @@ export interface CookedWaffleInfo {
   mesh: THREE.Group;
 }
 
+/**
+ * Generates a vertex-sculpted high-resolution circular Belgian waffle with
+ * genuine deep 4x4 rounded pockets, pillowy toasted ridges, scalloped outer lip,
+ * and baked caramelization vertex colors!
+ */
+function createSculptedBelgianWaffleGeometry(
+  radius: number,
+  thickness: number,
+  baseHex: number,
+  doneness: DonenessState,
+): THREE.BufferGeometry {
+  const segR = 26;
+  const segTheta = 56;
+  const geo = new THREE.CylinderGeometry(radius, radius * 0.94, thickness, segTheta, 4, false);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const colors = new Float32Array(pos.count * 3);
+
+  const baseColor = new THREE.Color(baseHex);
+  const ridgeColor = baseColor.clone().multiplyScalar(doneness === 'burnt' ? 1.05 : 1.08);
+  const pocketColor = baseColor.clone().multiplyScalar(doneness === 'burnt' ? 0.65 : 0.72);
+  const rimColor = baseColor.clone().multiplyScalar(doneness === 'raw' ? 0.96 : 0.82);
+
+  const halfH = thickness * 0.5;
+  const gridFreq = (Math.PI * 2) / (radius * 0.48);
+
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+
+    const r = Math.hypot(x, z);
+    const nr = r / radius;
+    const angle = Math.atan2(z, x);
+
+    // Subtle organic scalloped rim wave
+    if (nr > 0.7) {
+      const scallop = 1 + Math.sin(angle * 16) * 0.018 * ((nr - 0.7) / 0.3);
+      x *= scallop;
+      z *= scallop;
+    }
+
+    let c = baseColor.clone();
+
+    if (y > halfH * 0.55) {
+      // Top waffle face: carve 4x4 Belgian grid pockets cleanly inside the outer crust ring
+      const gx = Math.cos(x * gridFreq);
+      const gz = Math.cos(z * gridFreq);
+      // Pocket mask is high inside cells, low along crisscross walls
+      const pocketMask = THREE.MathUtils.clamp((gx + 0.15) * (gz + 0.15), 0, 1);
+      const innerFade = 1 - THREE.MathUtils.smoothstep(nr, 0.74, 0.94);
+      const carve = pocketMask * innerFade;
+
+      // Pillowy crown curvature + deep recessed pockets
+      const pillow = (1 - nr * nr * 0.25) * 0.014;
+      y = halfH + pillow - carve * (thickness * 0.44);
+
+      if (nr > 0.82) {
+        c.lerpColors(ridgeColor, rimColor, (nr - 0.82) / 0.18);
+      } else {
+        c.lerpColors(ridgeColor, pocketColor, carve * 0.92);
+      }
+    } else if (y < -halfH * 0.55) {
+      c.copy(rimColor);
+    } else {
+      // Softly rounded beveled side belly
+      const ny = y / halfH;
+      const bulge = 1 + (1 - ny * ny) * 0.045;
+      x *= bulge;
+      z *= bulge;
+      c.lerpColors(baseColor, rimColor, 0.5);
+    }
+
+    pos.setXYZ(i, x, y, z);
+    colors[i * 3] = c.r;
+    colors[i * 3 + 1] = c.g;
+    colors[i * 3 + 2] = c.b;
+  }
+
+  // Also add extra radial detail on the top cap by using an indexed grid disk overlay?
+  // CylinderGeometry already has top cap vertices, wait: standard CylinderGeometry cap has only 1 ring!
+  // Let's build a TRUE radial multi-ring vertex-sculpted Belgian waffle mesh so every pocket is crisp 3D geometry!
+  void segR;
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Multi-ring radial top/bottom sculpted Belgian waffle BufferGeometry so the 4x4 grid pockets
+ * deform smoothly across 18 radial rings x 48 segments (no flat single-ring cap!).
+ */
+function createHighResWaffleMesh(
+  radius: number,
+  thickness: number,
+  baseHex: number,
+  doneness: DonenessState,
+  bumpMap: THREE.Texture,
+): THREE.Group {
+  const g = new THREE.Group();
+  const baseColor = new THREE.Color(baseHex);
+  const ridgeColor = baseColor.clone().multiplyScalar(doneness === 'burnt' ? 1.05 : 1.08);
+  const pocketColor = baseColor.clone().multiplyScalar(doneness === 'burnt' ? 0.62 : 0.68);
+  const rimColor = baseColor.clone().multiplyScalar(doneness === 'raw' ? 0.98 : 0.8);
+
+  // Side + bottom beveled body
+  const baseGeo = createSculptedBelgianWaffleGeometry(radius, thickness, baseHex, doneness);
+  const baseMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    bumpMap,
+    bumpScale: 0.008,
+    roughness: doneness === 'burnt' ? 0.92 : doneness === 'raw' ? 0.42 : 0.68,
+    metalness: 0.02,
+  });
+  const baseMesh = new THREE.Mesh(baseGeo, baseMat);
+  baseMesh.position.y = thickness * 0.5;
+  baseMesh.castShadow = true;
+  baseMesh.receiveShadow = true;
+  g.add(baseMesh);
+
+  // Sculpted high-res top relief cap (grid plane masked into a smooth circle)
+  const res = 36;
+  const capGeo = new THREE.PlaneGeometry(radius * 2, radius * 2, res, res);
+  capGeo.rotateX(-Math.PI / 2);
+  const pos = capGeo.attributes.position as THREE.BufferAttribute;
+  const cols = new Float32Array(pos.count * 3);
+  const gridSpacing = radius * 0.46;
+
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let z = pos.getZ(i);
+    const r = Math.hypot(x, z);
+
+    // Clamp vertices neatly to circle boundary so silhouette is perfectly round!
+    if (r > radius * 0.985) {
+      const s = (radius * 0.985) / r;
+      x *= s;
+      z *= s;
+    }
+
+    const nr = Math.hypot(x, z) / radius;
+    const gx = Math.abs(Math.sin((x / gridSpacing) * Math.PI));
+    const gz = Math.abs(Math.sin((z / gridSpacing) * Math.PI));
+    const pocket = Math.pow(gx * gz, 0.72);
+    const innerMask = 1 - THREE.MathUtils.smoothstep(nr, 0.73, 0.93);
+    const depth = pocket * innerMask;
+
+    // Edge lip tapers smoothly down into the cylinder rim
+    const edgeDrop = THREE.MathUtils.smoothstep(nr, 0.86, 0.99) * 0.022;
+    const y = thickness + 0.024 - depth * 0.036 - edgeDrop;
+
+    const c = new THREE.Color();
+    if (nr > 0.83) {
+      c.lerpColors(ridgeColor, rimColor, (nr - 0.83) / 0.17);
+    } else {
+      c.lerpColors(ridgeColor, pocketColor, depth * 0.95);
+    }
+
+    pos.setXYZ(i, x, y, z);
+    cols[i * 3] = c.r;
+    cols[i * 3 + 1] = c.g;
+    cols[i * 3 + 2] = c.b;
+  }
+
+  capGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  capGeo.computeVertexNormals();
+
+  const capMat = new THREE.MeshPhysicalMaterial({
+    vertexColors: true,
+    bumpMap,
+    bumpScale: 0.011,
+    roughness: doneness === 'burnt' ? 0.94 : doneness === 'raw' ? 0.45 : 0.78,
+    clearcoat: doneness === 'golden' ? 0.06 : doneness === 'raw' ? 0.25 : 0.02,
+    clearcoatRoughness: 0.65,
+  });
+  const capMesh = new THREE.Mesh(capGeo, capMat);
+  capMesh.castShadow = true;
+  capMesh.receiveShadow = true;
+  g.add(capMesh);
+
+  return g;
+}
+
 export class WaffleIronSystem {
   public readonly group: THREE.Group;
   public readonly hitMesh: THREE.Mesh;
@@ -36,19 +219,21 @@ export class WaffleIronSystem {
 
   private readonly scene: THREE.Scene;
   private readonly lidPivot: THREE.Group;
-  private readonly ledMat: THREE.MeshStandardMaterial;
+  private readonly dialNeedlePivot: THREE.Group;
+  private readonly heatGlowMat: THREE.MeshStandardMaterial;
+  private readonly handleGlowMat: THREE.MeshStandardMaterial;
   private readonly batterBlobGroup: THREE.Group;
-  private readonly batterBlobMat: THREE.MeshStandardMaterial;
+  private readonly batterBlobMat: THREE.MeshPhysicalMaterial;
   private readonly overflowBlobs: THREE.Mesh[] = [];
-  private readonly ladleGroup: THREE.Group;
-  private readonly pourStream: THREE.Mesh;
-  private readonly pourStreamMat: THREE.MeshStandardMaterial;
-  private readonly gridBump: THREE.CanvasTexture;
+  private readonly crumbBump: THREE.CanvasTexture;
   private readonly steamPuffs: SteamPuff[] = [];
-  private readonly steamGeo = new THREE.SphereGeometry(0.06, 8, 6);
+  private readonly steamGeo = new THREE.SphereGeometry(0.055, 8, 6);
 
-  private lidAngle = -1.25; // open
-  private targetLidAngle = -1.25;
+  private readonly lidSpring = new SpringValue(-1.18, 170, 15);
+  private readonly bodySquash = new SpringValue(0, 260, 16);
+  private readonly waffleBounce = new SpringValue(0, 240, 14);
+  private readonly dialSpring = new SpringValue(0, 120, 14);
+
   private popAnimProgress = 0;
   private isPopping = false;
   private puffTimer = 0;
@@ -56,6 +241,7 @@ export class WaffleIronSystem {
   private enteredBurnt = false;
   private hasFastIron = false;
   private hasBurnDing = false;
+  private pourActiveThisFrame = false;
 
   public onBurnWarning?: () => void;
   public onBurnt?: () => void;
@@ -63,166 +249,241 @@ export class WaffleIronSystem {
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
-    this.gridBump = createWaffleGridBump();
+    this.crumbBump = createWaffleCrumbBump();
 
     this.group = new THREE.Group();
     this.group.position.copy(IRON_HOME);
     this.scene.add(this.group);
 
-    // Mint retro enamel base
-    const mintMat = new THREE.MeshStandardMaterial({ color: '#9AC2B0', roughness: 0.38, metalness: 0.08 });
-    const darkMetalMat = new THREE.MeshStandardMaterial({ color: '#3E3A37', roughness: 0.55, metalness: 0.45 });
-    const woodMat = new THREE.MeshStandardMaterial({ color: '#B57B4C', roughness: 0.65 });
+    // Baked contact shadow decal grounding the retro iron cleanly
+    const shadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.95, 0.95),
+      new THREE.MeshBasicMaterial({
+        map: createContactShadowTexture(),
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+      }),
+    );
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = 0.003;
+    this.group.add(shadow);
 
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.45, 0.14, 24), mintMat);
-    base.position.y = 0.07;
-    base.castShadow = true;
-    base.receiveShadow = true;
-    this.group.add(base);
+    // Retro Sage-Mint Enamel + Cream Accent + Chrome Hardware Materials
+    const enamelMat = new THREE.MeshPhysicalMaterial({
+      color: '#8BB9A6',
+      roughness: 0.24,
+      metalness: 0.1,
+      clearcoat: 0.72,
+      clearcoatRoughness: 0.18,
+    });
+    const creamTrimMat = new THREE.MeshStandardMaterial({ color: '#FAF2E3', roughness: 0.32 });
+    const chromeMat = new THREE.MeshStandardMaterial({
+      color: '#E0E2E5',
+      metalness: 0.88,
+      roughness: 0.18,
+    });
+    const castIronMat = new THREE.MeshStandardMaterial({
+      color: '#34302E',
+      roughness: 0.58,
+      metalness: 0.55,
+    });
+    const rubberMat = new THREE.MeshStandardMaterial({ color: '#2F2B28', roughness: 0.88 });
+    this.handleGlowMat = new THREE.MeshStandardMaterial({
+      color: '#B57745',
+      roughness: 0.48,
+      emissive: '#E69B3A',
+      emissiveIntensity: 0,
+    });
 
-    // Little rubber feet
-    const footGeo = new THREE.CylinderGeometry(0.04, 0.045, 0.03, 8);
+    // Rubber feet
     for (let i = 0; i < 4; i++) {
       const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-      const foot = new THREE.Mesh(footGeo, darkMetalMat);
-      foot.position.set(Math.cos(a) * 0.32, 0.01, Math.sin(a) * 0.32);
+      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.044, 0.028, 10), rubberMat);
+      foot.position.set(Math.cos(a) * 0.28, 0.014, Math.sin(a) * 0.28);
       this.group.add(foot);
     }
 
-    // Lower non-stick waffle grid plate
-    const lowerPlate = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.36, 0.36, 0.035, 24),
-      new THREE.MeshStandardMaterial({
-        color: '#46413E',
-        bumpMap: this.gridBump,
-        bumpScale: 0.03,
-        roughness: 0.5,
-        metalness: 0.5,
-      }),
-    );
-    lowerPlate.position.y = 0.145;
+    // Sculpted LatheGeometry lower retro enamel shell
+    const baseProfile = [
+      new THREE.Vector2(0.001, 0.024),
+      new THREE.Vector2(0.32, 0.024),
+      new THREE.Vector2(0.37, 0.055),
+      new THREE.Vector2(0.385, 0.11),
+      new THREE.Vector2(0.37, 0.148),
+      new THREE.Vector2(0.335, 0.152),
+    ];
+    const lowerShell = new THREE.Mesh(new THREE.LatheGeometry(baseProfile, 32), enamelMat);
+    lowerShell.castShadow = true;
+    lowerShell.receiveShadow = true;
+    this.group.add(lowerShell);
+
+    // Cream enamel waist stripe ring
+    const waistRing = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.012, 8, 32), creamTrimMat);
+    waistRing.rotation.x = Math.PI / 2;
+    waistRing.position.y = 0.095;
+    this.group.add(waistRing);
+
+    // Glowing heat-coil rim ring (illuminates softly while cooking!)
+    this.heatGlowMat = new THREE.MeshStandardMaterial({
+      color: '#4A3124',
+      emissive: '#FF6B2B',
+      emissiveIntensity: 0,
+      roughness: 0.4,
+    });
+    const heatRing = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.012, 8, 28), this.heatGlowMat);
+    heatRing.rotation.x = Math.PI / 2;
+    heatRing.position.y = 0.15;
+    this.group.add(heatRing);
+
+    // Lower Cast-Iron Embossed Waffle Plate (ACTUAL 3D waffle grid nubs!)
+    const lowerPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.33, 0.024, 28), castIronMat);
+    lowerPlate.position.y = 0.142;
     lowerPlate.receiveShadow = true;
     this.group.add(lowerPlate);
 
-    // Front status LED indicator
-    this.ledMat = new THREE.MeshStandardMaterial({
-      color: '#5C554F',
-      emissive: '#33302E',
-      emissiveIntensity: 0.25,
-      roughness: 0.25,
-    });
-    const led = new THREE.Mesh(new THREE.SphereGeometry(0.038, 12, 8), this.ledMat);
-    led.position.set(0, 0.09, 0.435);
-    this.group.add(led);
+    const nubGeo = new THREE.BoxGeometry(0.068, 0.016, 0.068);
+    for (let gx = -2; gx <= 2; gx++) {
+      for (let gz = -2; gz <= 2; gz++) {
+        const nx = gx * 0.105;
+        const nz = gz * 0.105;
+        if (Math.hypot(nx, nz) > 0.27) continue;
+        const nub = new THREE.Mesh(nubGeo, castIronMat);
+        nub.position.set(nx, 0.158, nz);
+        nub.receiveShadow = true;
+        this.group.add(nub);
+      }
+    }
 
-    // Hinged top lid
+    // Chrome rear hinge barrel
+    const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.22, 14), chromeMat);
+    hinge.rotation.z = Math.PI / 2;
+    hinge.position.set(0, 0.165, -0.36);
+    this.group.add(hinge);
+
+    // Braided retro power cord curving neatly toward back-left wall
+    const cordCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.24, 0.05, -0.28),
+      new THREE.Vector3(-0.46, 0.022, -0.52),
+      new THREE.Vector3(-0.62, 0.022, -0.82),
+    ]);
+    const cord = new THREE.Mesh(
+      new THREE.TubeGeometry(cordCurve, 16, 0.016, 8, false),
+      new THREE.MeshStandardMaterial({ color: '#5A4A3E', roughness: 0.9 }),
+    );
+    this.group.add(cord);
+
+    // Hinged Sculpted Top Lid
     this.lidPivot = new THREE.Group();
-    this.lidPivot.position.set(0, 0.17, -0.36);
-    this.lidPivot.rotation.x = this.lidAngle;
+    this.lidPivot.position.set(0, 0.168, -0.35);
+    this.lidPivot.rotation.x = this.lidSpring.value;
     this.group.add(this.lidPivot);
 
-    const lidBody = new THREE.Mesh(new THREE.CylinderGeometry(0.41, 0.42, 0.1, 24), mintMat);
-    lidBody.position.set(0, 0.05, 0.36);
-    lidBody.castShadow = true;
-    this.lidPivot.add(lidBody);
+    const lidProfile = [
+      new THREE.Vector2(0.335, 0.0),
+      new THREE.Vector2(0.382, 0.012),
+      new THREE.Vector2(0.375, 0.068),
+      new THREE.Vector2(0.31, 0.105),
+      new THREE.Vector2(0.18, 0.125),
+      new THREE.Vector2(0.001, 0.13),
+    ];
+    const lidShell = new THREE.Mesh(new THREE.LatheGeometry(lidProfile, 32), enamelMat);
+    lidShell.position.set(0, 0.004, 0.35);
+    lidShell.castShadow = true;
+    this.lidPivot.add(lidShell);
 
-    const lidDome = new THREE.Mesh(
-      new THREE.SphereGeometry(0.39, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2),
-      mintMat,
-    );
-    lidDome.scale.set(1, 0.26, 1);
-    lidDome.position.set(0, 0.1, 0.36);
-    lidDome.castShadow = true;
-    this.lidPivot.add(lidDome);
+    // Prominent Vintage Analog Thermometer Dial built right into the lid crown!
+    const dialMount = new THREE.Group();
+    dialMount.position.set(0, 0.135, 0.36);
+    dialMount.rotation.x = -Math.PI / 2 + 0.18; // Angled slightly toward camera for instant reading!
+    this.lidPivot.add(dialMount);
 
-    const upperPlate = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.35, 0.35, 0.025, 20),
-      new THREE.MeshStandardMaterial({
-        color: '#46413E',
-        bumpMap: this.gridBump,
-        bumpScale: 0.025,
-        roughness: 0.5,
-        metalness: 0.5,
-      }),
+    const bezel = new THREE.Mesh(new THREE.CylinderGeometry(0.118, 0.126, 0.028, 28), chromeMat);
+    bezel.rotation.x = Math.PI / 2;
+    dialMount.add(bezel);
+
+    const dialFace = new THREE.Mesh(
+      new THREE.CircleGeometry(0.105, 28),
+      new THREE.MeshBasicMaterial({ map: createDialFaceTexture() }),
     );
-    upperPlate.position.set(0, 0.004, 0.36);
+    dialFace.position.z = 0.016;
+    dialMount.add(dialFace);
+
+    this.dialNeedlePivot = new THREE.Group();
+    this.dialNeedlePivot.position.set(0, 0, 0.02);
+    const needle = new THREE.Mesh(
+      new THREE.BoxGeometry(0.016, 0.082, 0.005),
+      new THREE.MeshBasicMaterial({ color: '#B8302A' }),
+    );
+    needle.position.y = 0.032;
+    const centerPin = new THREE.Mesh(new THREE.SphereGeometry(0.015, 8, 6), chromeMat);
+    this.dialNeedlePivot.add(needle, centerPin);
+    dialMount.add(this.dialNeedlePivot);
+
+    // Upper cast-iron grid plate with 3D waffle nubs facing downward
+    const upperPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.325, 0.325, 0.02, 24), castIronMat);
+    upperPlate.position.set(0, 0.005, 0.35);
     this.lidPivot.add(upperPlate);
 
-    // Wooden handle on front of lid
-    const handlePostL = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.09), darkMetalMat);
-    handlePostL.position.set(-0.12, 0.06, 0.78);
-    const handlePostR = handlePostL.clone();
-    handlePostR.position.x = 0.12;
-    const handleBar = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.34, 12), woodMat);
-    handleBar.rotation.z = Math.PI / 2;
-    handleBar.position.set(0, 0.06, 0.84);
-    handleBar.castShadow = true;
-    this.lidPivot.add(handlePostL, handlePostR, handleBar);
+    for (let gx = -2; gx <= 2; gx++) {
+      for (let gz = -2; gz <= 2; gz++) {
+        const nx = gx * 0.105;
+        const nz = gz * 0.105;
+        if (Math.hypot(nx, nz) > 0.25) continue;
+        const nub = new THREE.Mesh(nubGeo, castIronMat);
+        nub.position.set(nx, -0.006, 0.35 + nz);
+        this.lidPivot.add(nub);
+      }
+    }
 
-    // Batter pooling blob inside the iron while pouring
+    // Turned Beechwood Handle with Chrome Ferrules
+    const armL = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.12, 8), chromeMat);
+    armL.rotation.x = Math.PI / 2;
+    armL.position.set(-0.11, 0.048, 0.74);
+    const armR = armL.clone();
+    armR.position.x = 0.11;
+    const woodHandle = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.032, 0.26, 6, 12),
+      this.handleGlowMat,
+    );
+    woodHandle.rotation.z = Math.PI / 2;
+    woodHandle.position.set(0, 0.048, 0.8);
+    woodHandle.castShadow = true;
+    this.lidPivot.add(armL, armR, woodHandle);
+
+    // Glossy Pooling Batter Blob inside the lower plate
     this.batterBlobGroup = new THREE.Group();
-    this.batterBlobGroup.position.set(0, 0.165, 0);
+    this.batterBlobGroup.position.set(0, 0.16, 0);
     this.batterBlobGroup.visible = false;
     this.group.add(this.batterBlobGroup);
 
-    this.batterBlobMat = new THREE.MeshStandardMaterial({
+    this.batterBlobMat = new THREE.MeshPhysicalMaterial({
       color: BATTERS.vanilla.liquidHex,
-      roughness: 0.28,
-      metalness: 0.02,
+      roughness: 0.18,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.18,
     });
-    const centerBlob = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.28, 0.3, 0.055, 20),
-      this.batterBlobMat,
-    );
-    centerBlob.position.y = 0.022;
-    this.batterBlobGroup.add(centerBlob);
+    const pool = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.29, 0.045, 24), this.batterBlobMat);
+    pool.position.y = 0.02;
+    this.batterBlobGroup.add(pool);
 
-    // Overflowing lumpy rim drips shown when fillAmount > 1.05
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2 + 0.3;
-      const drip = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 8), this.batterBlobMat);
-      drip.scale.set(1.2, 0.55, 1.0);
-      drip.position.set(Math.cos(a) * 0.36, 0.015, Math.sin(a) * 0.36);
+      const drip = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 8), this.batterBlobMat);
+      drip.scale.set(1.22, 0.5, 1.0);
+      drip.position.set(Math.cos(a) * 0.34, 0.014, Math.sin(a) * 0.34);
       drip.visible = false;
       this.batterBlobGroup.add(drip);
       this.overflowBlobs.push(drip);
     }
 
-    // Pouring Ladle & stream (aligned right over center of lower waffle plate)
-    this.ladleGroup = new THREE.Group();
-    this.ladleGroup.position.set(0.0, 0.8, 0.0);
-    this.ladleGroup.visible = false;
-    this.group.add(this.ladleGroup);
-
-    const ladleCup = new THREE.Mesh(
-      new THREE.SphereGeometry(0.11, 12, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: '#D7C4B0', roughness: 0.35, metalness: 0.55, side: THREE.DoubleSide }),
-    );
-    this.ladleGroup.add(ladleCup);
-    const ladleHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.42, 8), woodMat);
-    ladleHandle.position.set(0.16, 0.14, 0);
-    ladleHandle.rotation.z = -0.82;
-    this.ladleGroup.add(ladleHandle);
-
-    this.pourStreamMat = new THREE.MeshStandardMaterial({
-      color: BATTERS.vanilla.liquidHex,
-      roughness: 0.22,
-    });
-    this.pourStream = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.026, 0.042, 0.62, 10),
-      this.pourStreamMat,
-    );
-    this.pourStream.position.set(0, 0.49, 0);
-    this.pourStream.visible = false;
-    this.group.add(this.pourStream);
-
-    // Invisible forgiving hit target for direct tapping/holding on the iron
+    // Forgiving invisible tap hit volume for direct lid closing/opening
     this.hitMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.54, 0.54, 0.55, 14),
+      new THREE.CylinderGeometry(0.45, 0.45, 0.52, 14),
       new THREE.MeshBasicMaterial({ visible: false }),
     );
-    this.hitMesh.position.y = 0.22;
-    this.hitMesh.userData.role = 'iron';
+    this.hitMesh.position.y = 0.24;
+    this.hitMesh.userData = { role: 'iron' };
     this.group.add(this.hitMesh);
   }
 
@@ -231,27 +492,27 @@ export class WaffleIronSystem {
     this.hasBurnDing = burnDing;
   }
 
-  public setBatter(batter: BatterId): void {
-    this.selectedBatter = batter;
-    const hex = BATTERS[batter].liquidHex;
-    this.batterBlobMat.color.setHex(hex);
-    this.pourStreamMat.color.setHex(hex);
-  }
-
-  public beginPour(): void {
-    if (this.state !== 'empty' && this.state !== 'ready_to_close') return;
-    this.state = 'pouring';
-    this.targetLidAngle = -1.25;
+  /**
+   * Called continuously by the physical Batter Pitcher when tilted over the open waffle iron!
+   */
+  public addBatterStream(batterId: BatterId, dt: number): boolean {
+    if (this.state !== 'empty' && this.state !== 'pouring' && this.state !== 'ready_to_close') {
+      return false;
+    }
+    this.selectedBatter = batterId;
+    this.batterBlobMat.color.setHex(BATTERS[batterId].liquidHex);
     this.batterBlobGroup.visible = true;
-    this.ladleGroup.visible = true;
-    this.pourStream.visible = true;
-    this.setBatter(this.selectedBatter);
+    this.state = 'pouring';
+    this.lidSpring.target = -1.18;
+    this.pourActiveThisFrame = true;
+
+    this.fillAmount = Math.min(1.36, this.fillAmount + dt * 0.72);
+    this.updatePourQuality();
+    return true;
   }
 
-  public endPour(): void {
+  public finishBatterStream(): void {
     if (this.state !== 'pouring') return;
-    this.ladleGroup.visible = false;
-    this.pourStream.visible = false;
     if (this.fillAmount >= 0.24) {
       this.state = 'ready_to_close';
       this.updatePourQuality();
@@ -263,9 +524,9 @@ export class WaffleIronSystem {
   }
 
   private updatePourQuality(): void {
-    if (this.fillAmount < 0.58) {
+    if (this.fillAmount < 0.56) {
       this.pourQuality = 'tiny';
-    } else if (this.fillAmount <= 1.05) {
+    } else if (this.fillAmount <= 1.06) {
       this.pourQuality = 'perfect';
     } else {
       this.pourQuality = 'mega';
@@ -274,134 +535,88 @@ export class WaffleIronSystem {
 
   public closeAndCook(): boolean {
     if (this.state !== 'ready_to_close' && this.state !== 'pouring') return false;
-    if (this.state === 'pouring') this.endPour();
     if (this.fillAmount < 0.24) return false;
     this.updatePourQuality();
     this.state = 'cooking';
-    this.targetLidAngle = 0;
+    this.lidSpring.target = 0;
+    this.lidSpring.impulse(3.5);
+    this.bodySquash.impulse(-2.2);
     this.cookTime = 0;
     this.doneness = 'raw';
     this.warnedCrispy = false;
     this.enteredBurnt = false;
-    this.ladleGroup.visible = false;
-    this.pourStream.visible = false;
+    for (let i = 0; i < 4; i++) this.spawnSteam(false);
     return true;
   }
 
   public popOpen(): CookedWaffleInfo | null {
     if (this.state !== 'cooking' && this.state !== 'ready_to_close') return null;
     if (this.state === 'ready_to_close') {
-      // Allow silly raw pop if they really want to, or just treat as raw
       this.doneness = 'raw';
     }
-    this.targetLidAngle = -1.25;
+    this.lidSpring.target = -1.18;
+    this.lidSpring.impulse(-4.2);
+    this.bodySquash.impulse(1.8);
     this.batterBlobGroup.visible = false;
     this.state = 'popped';
 
-    const waffleInfo = this.buildCookedWaffleMesh();
-    waffleInfo.mesh.position.set(IRON_HOME.x, IRON_HOME.y + 0.24, IRON_HOME.z);
+    const waffleInfo = this.buildCookedWaffle();
+    waffleInfo.mesh.position.set(IRON_HOME.x, IRON_HOME.y + 0.22, IRON_HOME.z);
     this.scene.add(waffleInfo.mesh);
     this.cookedWaffle = waffleInfo;
     this.isPopping = true;
     this.popAnimProgress = 0;
 
-    // Burst of happy steam puffs
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 7; i++) {
       this.spawnSteam(this.doneness === 'burnt');
     }
-
     return waffleInfo;
   }
 
-  private buildCookedWaffleMesh(): CookedWaffleInfo {
+  public triggerWaffleWobble(strength = 1.6): void {
+    this.waffleBounce.impulse(-strength);
+  }
+
+  private buildCookedWaffle(): CookedWaffleInfo {
     const batterDef = BATTERS[this.selectedBatter];
     const colorHex = batterDef.colors[this.doneness];
     const radius =
-      this.pourQuality === 'tiny' ? 0.24 : this.pourQuality === 'perfect' ? 0.34 : 0.41;
+      this.pourQuality === 'tiny' ? 0.23 : this.pourQuality === 'perfect' ? 0.33 : 0.39;
     const thickness =
-      this.pourQuality === 'tiny' ? 0.085 : this.pourQuality === 'perfect' ? 0.115 : 0.145;
+      this.pourQuality === 'tiny' ? 0.08 : this.pourQuality === 'perfect' ? 0.11 : 0.135;
 
-    const g = new THREE.Group();
-    const mat = new THREE.MeshStandardMaterial({
-      color: colorHex,
-      bumpMap: this.gridBump,
-      bumpScale: 0.038,
-      roughness: this.doneness === 'burnt' ? 0.92 : this.doneness === 'raw' ? 0.45 : 0.72,
-      metalness: 0.02,
-    });
+    const g = createHighResWaffleMesh(radius, thickness, colorHex, this.doneness, this.crumbBump);
 
-    // Main plump Belgian cylinder waffle
-    const body = new THREE.Mesh(
-      new THREE.CylinderGeometry(radius, radius * 0.96, thickness, 26),
-      mat,
-    );
-    body.position.y = thickness * 0.5;
-    body.castShadow = true;
-    body.receiveShadow = true;
-    g.add(body);
-
-    // Subtle crisp crisscross Belgian ridges on top face for unmistakable waffle texture
-    const ridgeMat = new THREE.MeshStandardMaterial({
-      color: batterDef.colors[this.doneness],
-      roughness: this.doneness === 'burnt' ? 0.95 : 0.65,
-    });
-    const rCount = 3;
-    for (let i = -1; i <= 1; i++) {
-      const offset = i * (radius * 0.36);
-      const len = Math.sqrt(Math.max(0.01, (radius * 0.92) ** 2 - offset ** 2)) * 1.9;
-      const barX = new THREE.Mesh(new THREE.BoxGeometry(len, 0.022, 0.036), ridgeMat);
-      barX.position.set(0, thickness + 0.008, offset);
-      barX.castShadow = true;
-      barX.receiveShadow = true;
-      g.add(barX);
-
-      const barZ = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.022, len), ridgeMat);
-      barZ.position.set(offset, thickness + 0.008, 0);
-      barZ.castShadow = true;
-      barZ.receiveShadow = true;
-      g.add(barZ);
-    }
-
-    // Also add 4 darker recessed grid pocket hints on top if not burnt
-    if (this.doneness !== 'burnt' && rCount > 0) {
-      const pocketColor = new THREE.Color(batterDef.colors[this.doneness]).multiplyScalar(0.76);
-      const pocketMat = new THREE.MeshStandardMaterial({ color: pocketColor, roughness: 0.85 });
-      const pGeo = new THREE.BoxGeometry(radius * 0.28, 0.01, radius * 0.28);
-      for (const px of [-1, 1]) {
-        for (const pz of [-1, 1]) {
-          const pocket = new THREE.Mesh(pGeo, pocketMat);
-          pocket.position.set(px * radius * 0.18, thickness + 0.004, pz * radius * 0.18);
-          pocket.receiveShadow = true;
-          g.add(pocket);
-        }
-      }
-    }
-
-    // Extra lumpy rim blobs for over-poured mega waffles!
+    // Extra lumpy crispy rim overflows for Mega waffles!
     if (this.pourQuality === 'mega') {
+      const lumpMat = new THREE.MeshStandardMaterial({
+        color: colorHex,
+        bumpMap: this.crumbBump,
+        bumpScale: 0.009,
+        roughness: 0.72,
+      });
       for (let i = 0; i < 7; i++) {
-        const a = (i / 7) * Math.PI * 2 + 0.25;
-        const lump = new THREE.Mesh(new THREE.SphereGeometry(0.095, 10, 8), mat);
-        lump.scale.set(1.25, 0.58, 0.95);
+        const a = (i / 7) * Math.PI * 2 + 0.2;
+        const lump = new THREE.Mesh(new THREE.SphereGeometry(0.082, 10, 8), lumpMat);
+        lump.scale.set(1.25, 0.56, 0.95);
         lump.position.set(
-          Math.cos(a) * (radius - 0.03),
-          thickness * 0.42,
-          Math.sin(a) * (radius - 0.03),
+          Math.cos(a) * (radius - 0.025),
+          thickness * 0.45,
+          Math.sin(a) * (radius - 0.025),
         );
         lump.castShadow = true;
-        lump.receiveShadow = true;
         g.add(lump);
       }
     }
 
-    const plateTopY = PLATE_HOME.y + 0.028;
+    const plateTopY = PLATE_HOME.y + 0.032;
     return {
       batter: this.selectedBatter,
       pourQuality: this.pourQuality,
       doneness: this.doneness,
       radius,
       thickness,
-      topY: plateTopY + thickness + 0.018,
+      topY: plateTopY + thickness + 0.022,
       mesh: g,
     };
   }
@@ -420,16 +635,14 @@ export class WaffleIronSystem {
     this.cookTime = 0;
     this.doneness = 'raw';
     this.pourQuality = 'tiny';
-    this.targetLidAngle = -1.25;
+    this.lidSpring.target = -1.18;
+    this.dialSpring.target = 0;
     this.batterBlobGroup.visible = false;
-    this.ladleGroup.visible = false;
-    this.pourStream.visible = false;
     this.warnedCrispy = false;
     this.enteredBurnt = false;
     this.overflowBlobs.forEach((b) => (b.visible = false));
-    this.ledMat.color.set('#5C554F');
-    this.ledMat.emissive.set('#33302E');
-    this.ledMat.emissiveIntensity = 0.25;
+    this.heatGlowMat.emissiveIntensity = 0;
+    this.handleGlowMat.emissiveIntensity = 0;
   }
 
   public getCookThresholds(): { goldenStart: number; crispyStart: number; burntStart: number } {
@@ -442,24 +655,24 @@ export class WaffleIronSystem {
     const mat = new THREE.MeshStandardMaterial({
       color: dark ? '#4A433E' : '#FFFDF8',
       transparent: true,
-      opacity: dark ? 0.62 : 0.48,
+      opacity: dark ? 0.62 : 0.44,
       roughness: 1,
       depthWrite: false,
     });
     const mesh = new THREE.Mesh(this.steamGeo, mat);
     mesh.position.set(
-      IRON_HOME.x + (Math.random() - 0.5) * 0.42,
-      IRON_HOME.y + 0.24,
-      IRON_HOME.z + (Math.random() - 0.5) * 0.32,
+      IRON_HOME.x + (Math.random() - 0.5) * 0.38,
+      IRON_HOME.y + 0.22,
+      IRON_HOME.z + (Math.random() - 0.5) * 0.28,
     );
-    const startScale = dark ? 0.9 + Math.random() * 0.5 : 0.6 + Math.random() * 0.45;
+    const startScale = dark ? 0.9 + Math.random() * 0.45 : 0.55 + Math.random() * 0.42;
     mesh.scale.setScalar(startScale);
     this.scene.add(mesh);
     this.steamPuffs.push({
       mesh,
       vel: new THREE.Vector3(
-        (Math.random() - 0.5) * 0.18,
-        dark ? 0.68 + Math.random() * 0.25 : 0.55 + Math.random() * 0.2,
+        (Math.random() - 0.5) * 0.16,
+        dark ? 0.68 + Math.random() * 0.25 : 0.52 + Math.random() * 0.2,
         (Math.random() - 0.5) * 0.12,
       ),
       age: 0,
@@ -470,63 +683,68 @@ export class WaffleIronSystem {
   }
 
   public update(dt: number, time: number): void {
-    // Pouring fill progression
-    if (this.state === 'pouring') {
-      this.fillAmount = Math.min(1.36, this.fillAmount + dt * 0.68);
-      this.updatePourQuality();
-      const s = 0.28 + Math.min(this.fillAmount, 1.08) * 0.88;
-      this.batterBlobGroup.scale.set(s, 0.5 + this.fillAmount * 0.55, s);
+    // Batter visual scale while pouring or filled
+    if (this.state === 'pouring' || this.state === 'ready_to_close') {
+      const ripple = this.pourActiveThisFrame ? 1 + Math.sin(time * 24) * 0.035 : 1;
+      const s = (0.28 + Math.min(this.fillAmount, 1.08) * 0.84) * ripple;
+      this.batterBlobGroup.scale.set(s, 0.5 + this.fillAmount * 0.52, s);
       this.overflowBlobs.forEach((b, i) => {
         b.visible = this.fillAmount > 1.02 + i * 0.04;
       });
-      this.ladleGroup.rotation.z = 0.52 + Math.sin(time * 8) * 0.06;
-      this.pourStream.scale.set(1 + Math.sin(time * 18) * 0.12, 1, 1);
+    }
+    this.pourActiveThisFrame = false;
+
+    // Gentle handle highlight pulse when ready to close or golden-ready to pop!
+    const pulse = 0.5 + Math.sin(time * 6.5) * 0.5;
+    if (this.state === 'ready_to_close') {
+      this.handleGlowMat.emissive.set('#F5B84B');
+      this.handleGlowMat.emissiveIntensity = 0.28 + pulse * 0.32;
+    } else if (this.state === 'cooking' && this.doneness === 'golden') {
+      this.handleGlowMat.emissive.set('#73B86A');
+      this.handleGlowMat.emissiveIntensity = 0.35 + pulse * 0.42;
+    } else if (this.state === 'cooking' && (this.doneness === 'crispy' || this.doneness === 'burnt')) {
+      this.handleGlowMat.emissive.set('#E0523A');
+      const warnBoost = this.hasBurnDing ? 0.9 : 0.65;
+      this.handleGlowMat.emissiveIntensity = 0.4 + Math.abs(Math.sin(time * 16)) * warnBoost;
+    } else {
+      this.handleGlowMat.emissiveIntensity = 0;
     }
 
-    // Cooking progression & iron rattle
+    // Cooking progression, glowing coils, analog dial sweep & steam
     if (this.state === 'cooking') {
-      const rate = this.hasFastIron ? 0.22 : 0.165;
+      const rate = this.hasFastIron ? 0.3 : 0.24;
       this.cookTime += dt * rate;
       const th = this.getCookThresholds();
 
       if (this.cookTime < th.goldenStart) {
         this.doneness = 'raw';
-        this.ledMat.color.set('#E9C46A');
-        this.ledMat.emissive.set('#DFAA47');
-        this.ledMat.emissiveIntensity = 0.6;
       } else if (this.cookTime < th.crispyStart) {
         this.doneness = 'golden';
-        this.ledMat.color.set('#80B972');
-        this.ledMat.emissive.set('#6D8768');
-        this.ledMat.emissiveIntensity = 1.2 + Math.sin(time * 8) * 0.3;
       } else if (this.cookTime < th.burntStart) {
         this.doneness = 'crispy';
-        const blink = Math.sin(time * 16) > 0;
-        this.ledMat.color.set(blink ? '#FF9F43' : '#C46344');
-        this.ledMat.emissive.set(blink ? '#FF9F43' : '#C46344');
-        this.ledMat.emissiveIntensity = this.hasBurnDing ? 1.8 : 1.1;
         if (!this.warnedCrispy) {
           this.warnedCrispy = true;
           this.onBurnWarning?.();
         }
       } else {
         this.doneness = 'burnt';
-        const blink = Math.sin(time * 24) > 0;
-        this.ledMat.color.set(blink ? '#E03E3E' : '#4A1818');
-        this.ledMat.emissive.set('#E03E3E');
-        this.ledMat.emissiveIntensity = blink ? 2.0 : 0.3;
         if (!this.enteredBurnt) {
           this.enteredBurnt = true;
           this.onBurnt?.();
         }
       }
 
-      // Cozy gentle sizzle rattle
-      const rattleAmt = this.doneness === 'burnt' ? 0.015 : 0.006;
+      // Analog dial sweeps smoothly from 0..1 across raw -> golden -> crispy -> burnt
+      this.dialSpring.target = THREE.MathUtils.clamp(this.cookTime / 1.22, 0, 1);
+      this.heatGlowMat.emissiveIntensity =
+        this.doneness === 'burnt'
+          ? 1.6 + Math.sin(time * 22) * 0.5
+          : 0.75 + Math.sin(time * 6) * 0.2;
+
+      const rattleAmt = this.doneness === 'burnt' ? 0.014 : 0.005;
       this.group.position.x = IRON_HOME.x + Math.sin(time * 42) * rattleAmt;
       this.group.position.z = IRON_HOME.z + Math.cos(time * 37) * rattleAmt;
 
-      // Rising steam / smoke puffs
       this.puffTimer += dt;
       const puffRate = this.doneness === 'burnt' ? 0.14 : this.doneness === 'crispy' ? 0.2 : 0.32;
       if (this.puffTimer >= puffRate) {
@@ -535,43 +753,60 @@ export class WaffleIronSystem {
       }
     } else {
       this.group.position.copy(IRON_HOME);
+      this.heatGlowMat.emissiveIntensity = THREE.MathUtils.lerp(
+        this.heatGlowMat.emissiveIntensity,
+        0,
+        dt * 5,
+      );
+      if (this.state === 'pouring' || this.state === 'ready_to_close') {
+        // Show batter fill on the dial too!
+        this.dialSpring.target = THREE.MathUtils.clamp(this.fillAmount / 1.35, 0, 1);
+      } else {
+        this.dialSpring.target = 0;
+      }
     }
 
-    // Smooth hinge lid animation
-    this.lidAngle = THREE.MathUtils.lerp(this.lidAngle, this.targetLidAngle, Math.min(1, dt * 11));
-    this.lidPivot.rotation.x = this.lidAngle;
+    // Update analog dial needle angle (+135deg to -135deg clockwise!)
+    const dialVal = this.dialSpring.update(dt);
+    this.dialNeedlePivot.rotation.z = THREE.MathUtils.lerp(Math.PI * 0.75, -Math.PI * 0.75, dialVal);
+
+    // Update lid & body squash springs
+    this.lidPivot.rotation.x = this.lidSpring.update(dt);
+    const sq = this.bodySquash.update(dt);
+    this.group.scale.set(1 - sq * 0.06, 1 + sq * 0.08, 1 - sq * 0.06);
 
     // Popped waffle arc hop from iron to plate
     if (this.isPopping && this.cookedWaffle) {
-      this.popAnimProgress = Math.min(1, this.popAnimProgress + dt * 2.8);
+      this.popAnimProgress = Math.min(1, this.popAnimProgress + dt * 2.6);
       const t = this.popAnimProgress;
-      const startX = IRON_HOME.x;
-      const startZ = IRON_HOME.z;
-      const endX = PLATE_HOME.x;
-      const endZ = PLATE_HOME.z;
       const startY = IRON_HOME.y + 0.24;
-      const endY = PLATE_HOME.y + 0.028;
+      const endY = PLATE_HOME.y + 0.032;
 
-      const x = THREE.MathUtils.lerp(startX, endX, t);
-      const z = THREE.MathUtils.lerp(startZ, endZ, t);
-      const arcH = Math.sin(t * Math.PI) * 0.62;
+      const x = THREE.MathUtils.lerp(IRON_HOME.x, PLATE_HOME.x, t);
+      const z = THREE.MathUtils.lerp(IRON_HOME.z, PLATE_HOME.z, t);
+      const arcH = Math.sin(t * Math.PI) * 0.64;
       const y = THREE.MathUtils.lerp(startY, endY, t) + arcH;
 
       this.cookedWaffle.mesh.position.set(x, y, z);
-      this.cookedWaffle.mesh.rotation.z = Math.sin(t * Math.PI) * 0.35;
-      this.cookedWaffle.mesh.rotation.x = Math.sin(t * Math.PI * 2) * 0.18;
+      this.cookedWaffle.mesh.rotation.z = Math.sin(t * Math.PI) * 0.42;
+      this.cookedWaffle.mesh.rotation.x = Math.sin(t * Math.PI * 2) * 0.2;
 
       if (t >= 1) {
         this.isPopping = false;
         this.cookedWaffle.mesh.rotation.set(0, 0, 0);
+        this.waffleBounce.impulse(-2.5);
         this.onWaffleLanded?.(this.cookedWaffle);
       }
+    } else if (this.cookedWaffle) {
+      // Live juicy squash-and-stretch wobble whenever waffle lands or toppings drop onto it!
+      const wb = this.waffleBounce.update(dt);
+      this.cookedWaffle.mesh.scale.set(1 - wb * 0.075, 1 + wb * 0.11, 1 - wb * 0.075);
     }
 
-    // Subtle smoke rising from a burnt waffle sitting on the plate
+    // Lingering smoke if burnt waffle sits on plate
     if (this.cookedWaffle && !this.isPopping && this.cookedWaffle.doneness === 'burnt') {
       this.puffTimer += dt;
-      if (this.puffTimer >= 0.42) {
+      if (this.puffTimer >= 0.4) {
         this.puffTimer = 0;
         const p = new THREE.Vector3();
         this.cookedWaffle.mesh.getWorldPosition(p);
@@ -582,14 +817,14 @@ export class WaffleIronSystem {
           depthWrite: false,
         });
         const mesh = new THREE.Mesh(this.steamGeo, mat);
-        mesh.position.set(p.x + (Math.random() - 0.5) * 0.22, p.y + 0.16, p.z + (Math.random() - 0.5) * 0.22);
+        mesh.position.set(p.x + (Math.random() - 0.5) * 0.2, p.y + 0.14, p.z + (Math.random() - 0.5) * 0.2);
         this.scene.add(mesh);
         this.steamPuffs.push({
           mesh,
-          vel: new THREE.Vector3((Math.random() - 0.5) * 0.1, 0.45, 0),
+          vel: new THREE.Vector3((Math.random() - 0.5) * 0.1, 0.46, 0),
           age: 0,
           maxAge: 1.2,
-          startScale: 0.7,
+          startScale: 0.65,
           dark: true,
         });
       }
