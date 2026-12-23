@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#F4E9D6" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <title>Waffle Wobble — Cozy 3D Waffle Café</title>
+    <meta
+      name="description"
+      content="Waffle Wobble is a cozy, slapstick 3D waffle café simulator. Pour batter, dodge burns, drizzle syrup, flick wobbly toppings, and serve quirky animal regulars!"
+    />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='28' fill='%23E3A54B' stroke='%239B5A22' stroke-width='4'/%3E%3Cpath d='M18 24h28M18 32h28M18 40h28M24 18v28M32 18v28M40 18v28' stroke='%23A86425' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E"
+    />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="backdrop-decor" aria-hidden="true"></div>
+
+    <main id="game-shell" aria-label="Waffle Wobble Game">
+      <canvas id="game-canvas" aria-label="Waffle Wobble 3D Kitchen"></canvas>
+      <div class="sunlit-vignette" aria-hidden="true"></div>
+
+      <!-- Top Bar HUD -->
+      <header id="hud-top" class="hud-layer hidden" aria-label="Café Status">
+        <div class="hud-pill hud-day-time">
+          <span id="hud-day-label" class="hud-strong">Day 1</span>
+          <span id="hud-clock-icon" aria-hidden="true">☀️</span>
+          <div class="clock-track" aria-label="Time remaining in day">
+            <div id="hud-clock-fill" class="clock-fill"></div>
+          </div>
+          <span id="hud-last-order" class="last-order-tag hidden">Last!</span>
+        </div>
+
+        <div class="hud-top-right">
+          <div class="hud-pill hud-coins" aria-label="Coins">
+            <span class="coin-dot" aria-hidden="true">●</span>
+            <span id="hud-coins-val">0</span>
+          </div>
+          <button
+            id="btn-settings"
+            type="button"
+            class="hud-icon-btn"
+            aria-label="Pause and settings"
+            title="Settings"
+          >
+            ☰
+          </button>
+        </div>
+      </header>
+
+      <!-- Customer Order Bubble -->
+      <section
+        id="order-bubble"
+        class="order-bubble hidden"
+        aria-live="polite"
+        aria-label="Customer order"
+      >
+        <div class="order-header">
+          <div class="order-who">
+            <span id="order-name" class="order-name">Barnaby</span>
+            <span id="order-species-badge" class="order-species">Capybara</span>
+          </div>
+          <div class="patience-wrap" title="Customer patience">
+            <div id="patience-fill" class="patience-fill"></div>
+          </div>
+        </div>
+        <p id="order-quote" class="order-quote">"Make it plump, friend."</p>
+        <div id="order-icons" class="order-icons" aria-label="Requested ingredients"></div>
+      </section>
+
+      <!-- Comedy Stamp / Floating Reaction Toast -->
+      <div id="comedy-toast" class="comedy-toast hidden" aria-live="assertive"></div>
+
+      <!-- Reaction Quote Banner (shown during serve reaction) -->
+      <section id="reaction-banner" class="reaction-banner hidden" aria-live="polite">
+        <div id="reaction-stars" class="reaction-stars">★★★★★</div>
+        <p id="reaction-text" class="reaction-text">"Pure waffle bliss!"</p>
+        <div id="reaction-tags" class="reaction-tags"></div>
+        <div id="reaction-payout" class="reaction-payout">+18 coins</div>
+      </section>
+
+      <!-- Contextual Iron Status Badge -->
+      <div id="iron-gauge" class="iron-gauge hidden" aria-label="Waffle iron meter">
+        <span id="iron-gauge-label" class="iron-gauge-label">Pour</span>
+        <div class="iron-gauge-track">
+          <div id="iron-gauge-sweet" class="iron-gauge-sweet"></div>
+          <div id="iron-gauge-fill" class="iron-gauge-fill"></div>
+        </div>
+      </div>
+
+      <!-- Bottom Action & Swipeable Ingredient Dock -->
+      <section id="hud-bottom" class="hud-bottom hidden" aria-label="Kitchen controls">
+        <!-- Diegetic Step Hint Pill -->
+        <div id="hint-pill" class="hint-pill hidden" aria-live="polite"></div>
+
+        <!-- Contextual One-Thumb Controls -->
+        <div id="context-controls" class="context-controls">
+          <button
+            id="btn-pigeon"
+            type="button"
+            class="action-btn action-btn-secondary hidden"
+            aria-label="Feed ruined waffle to under-counter pigeon"
+            title="Feed scraps to pigeon"
+          >
+            🐦 <span>Scraps</span>
+          </button>
+
+          <button
+            id="btn-iron-action"
+            type="button"
+            class="action-btn action-btn-primary hidden"
+            aria-label="Waffle iron action"
+          >
+            Hold to Pour
+          </button>
+
+          <button
+            id="btn-serve"
+            type="button"
+            class="action-btn action-btn-serve hidden"
+            aria-label="Ring bell and serve waffle"
+          >
+            🔔 <span>Serve!</span>
+          </button>
+        </div>
+
+        <!-- Batter Picker (shown before pouring) -->
+        <div id="batter-strip" class="tray-strip hidden" aria-label="Choose batter"></div>
+
+        <!-- Swipeable Syrups & Toppings Tray -->
+        <div id="ingredient-tray-wrap" class="tray-wrap hidden">
+          <div class="tray-mode-row">
+            <span id="tray-status-label" class="tray-status-label">Pick syrup or flick a topping</span>
+            <button id="btn-clear-tool" type="button" class="tray-clear-btn hidden">Done</button>
+          </div>
+          <div
+            id="ingredient-tray"
+            class="ingredient-tray"
+            role="listbox"
+            aria-label="Syrups and toppings"
+          ></div>
+        </div>
+      </section>
+
+      <!-- Title Overlay -->
+      <section id="screen-title" class="overlay-screen title-screen" aria-label="Title screen">
+        <div class="title-card">
+          <div class="title-awning" aria-hidden="true"></div>
+          <p class="title-kicker">Sunlit Counter Bakery</p>
+          <h1 class="title-heading">Waffle Wobble</h1>
+          <p class="title-sub">
+            Pour golden batter, drizzle wildly, flick wobbly toppings, and try not to bonk the
+            capybara.
+          </p>
+          <div class="title-actions">
+            <button id="btn-play" type="button" class="primary-cta">Open Café</button>
+            <button id="btn-open-shop-title" type="button" class="secondary-cta hidden">
+              Café Shop
+            </button>
+          </div>
+          <div class="title-meta">
+            <span id="title-save-info">Day 1 • Fresh Griddle</span>
+            <button id="btn-title-mute" type="button" class="link-btn" aria-label="Toggle sound">
+              🔊 Sound On
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- End-of-Day Thermal Receipt Modal -->
+      <section
+        id="screen-receipt"
+        class="overlay-screen modal-backdrop hidden"
+        aria-label="End of day receipt"
+      >
+        <article class="receipt-paper">
+          <header class="receipt-header">
+            <p class="receipt-brand">WAFFLE WOBBLE CAFÉ</p>
+            <h2 id="receipt-title">Day 1 Closed</h2>
+            <p id="receipt-subtitle" class="receipt-sub">Sun went down. Griddle resting.</p>
+          </header>
+
+          <div class="receipt-divider"></div>
+
+          <dl class="receipt-lines">
+            <div class="receipt-row">
+              <dt>Waffles Served</dt>
+              <dd id="rec-served">0</dd>
+            </div>
+            <div class="receipt-row">
+              <dt>Sales Revenue</dt>
+              <dd id="rec-sales">0</dd>
+            </div>
+            <div class="receipt-row">
+              <dt>Cozy Tips</dt>
+              <dd id="rec-tips">0</dd>
+            </div>
+            <div class="receipt-row">
+              <dt>Face Bonks</dt>
+              <dd id="rec-bonks">0</dd>
+            </div>
+            <div class="receipt-row">
+              <dt>Kitchen Disasters</dt>
+              <dd id="rec-disasters">0</dd>
+            </div>
+            <div class="receipt-row">
+              <dt>Average Rating</dt>
+              <dd id="rec-stars">5.0 ★</dd>
+            </div>
+          </dl>
+
+          <div class="receipt-divider"></div>
+
+          <div class="receipt-total-row">
+            <span>Total Coins</span>
+            <span id="rec-total-coins">0</span>
+          </div>
+
+          <div class="receipt-reviews">
+            <p class="reviews-heading">Tonight's WaffleGram Reviews</p>
+            <ul id="receipt-review-list" class="review-list"></ul>
+          </div>
+
+          <div class="receipt-actions">
+            <button id="btn-to-shop" type="button" class="primary-cta">Upgrade Shop</button>
+            <button id="btn-skip-to-next-day" type="button" class="secondary-cta">
+              Start Next Day
+            </button>
+          </div>
+          <div class="receipt-zigzag" aria-hidden="true"></div>
+        </article>
+      </section>
+
+      <!-- Between-Day Upgrade Shop Modal -->
+      <section
+        id="screen-shop"
+        class="overlay-screen modal-backdrop hidden"
+        aria-label="Upgrade shop"
+      >
+        <div class="shop-card">
+          <header class="shop-header">
+            <div>
+              <p class="shop-kicker">Between Shifts</p>
+              <h2 class="shop-heading">Café Pantry & Upgrades</h2>
+            </div>
+            <div class="hud-pill hud-coins shop-coins">
+              <span class="coin-dot" aria-hidden="true">●</span>
+              <span id="shop-coins-val">0</span>
+            </div>
+          </header>
+
+          <nav class="shop-tabs" role="tablist" aria-label="Shop categories">
+            <button
+              id="tab-ingredients"
+              type="button"
+              role="tab"
+              aria-selected="true"
+              class="shop-tab active"
+              data-tab="ingredients"
+            >
+              Ingredients
+            </button>
+            <button
+              id="tab-kitchen"
+              type="button"
+              role="tab"
+              aria-selected="false"
+              class="shop-tab"
+              data-tab="kitchen"
+            >
+              Kitchen
+            </button>
+            <button
+              id="tab-decor"
+              type="button"
+              role="tab"
+              aria-selected="false"
+              class="shop-tab"
+              data-tab="decor"
+            >
+              Decor
+            </button>
+          </nav>
+
+          <div id="shop-items" class="shop-items"></div>
+
+          <footer class="shop-footer">
+            <button id="btn-shop-next-day" type="button" class="primary-cta">
+              Open Day 2
+            </button>
+          </footer>
+        </div>
+      </section>
+
+      <!-- Settings / Pause Modal -->
+      <section
+        id="screen-settings"
+        class="overlay-screen modal-backdrop hidden"
+        aria-label="Settings and pause"
+      >
+        <div class="settings-card">
+          <h2 class="settings-heading">Take a Breather</h2>
+          <p class="settings-sub">The waffle iron is politely paused.</p>
+
+          <div class="settings-row">
+            <span>Sound Effects</span>
+            <button id="btn-toggle-sfx" type="button" class="toggle-btn active">On</button>
+          </div>
+          <div class="settings-row">
+            <span>Cozy Lo-Fi BGM</span>
+            <button id="btn-toggle-bgm" type="button" class="toggle-btn active">On</button>
+          </div>
+          <div class="settings-row">
+            <span>First-Order Hints</span>
+            <button id="btn-toggle-hints" type="button" class="toggle-btn active">On</button>
+          </div>
+
+          <div class="settings-actions">
+            <button id="btn-resume" type="button" class="primary-cta">Back to Counter</button>
+            <button id="btn-end-day-early" type="button" class="secondary-cta hidden">
+              Close Early
+            </button>
+            <button id="btn-reset-save" type="button" class="danger-link-btn">
+              Reset Café Progress
+            </button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

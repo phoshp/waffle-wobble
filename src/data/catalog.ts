@@ -1,0 +1,308 @@
+import type {
+  BatterDef,
+  BatterId,
+  DecorDef,
+  DecorId,
+  SaveData,
+  SyrupDef,
+  SyrupId,
+  ToppingDef,
+  ToppingId,
+  UpgradeDef,
+  UpgradeId,
+} from '../types';
+
+export const BATTERS: Record<BatterId, BatterDef> = {
+  vanilla: {
+    id: 'vanilla',
+    name: 'Classic',
+    emoji: '🥣',
+    price: 0,
+    colors: {
+      raw: 0xf6e6be,
+      golden: 0xdba04d,
+      crispy: 0x9b5a22,
+      burnt: 0x2f2520,
+    },
+    liquidHex: 0xf4dfad,
+    swatchHex: '#E9C478',
+    desc: 'Warm buttermilk vanilla batter. Cozy from day one.',
+  },
+  chocolate: {
+    id: 'chocolate',
+    name: 'Cocoa',
+    emoji: '🍫',
+    price: 40,
+    colors: {
+      raw: 0x926243,
+      golden: 0x5c3621,
+      crispy: 0x3b2114,
+      burnt: 0x1b1513,
+    },
+    liquidHex: 0x6f432a,
+    swatchHex: '#6F432A',
+    desc: 'Rich bakery cocoa batter. Smells like hugs.',
+  },
+  matcha: {
+    id: 'matcha',
+    name: 'Matcha',
+    emoji: '🍵',
+    price: 65,
+    colors: {
+      raw: 0xb6cd8d,
+      golden: 0x7e994f,
+      crispy: 0x5c6d33,
+      burnt: 0x24261c,
+    },
+    liquidHex: 0x96b368,
+    swatchHex: '#8FA961',
+    desc: 'Earthy green tea batter. Beloved by snobby geese.',
+  },
+};
+
+export const BATTER_LIST: BatterDef[] = Object.values(BATTERS);
+
+export const SYRUPS: Record<SyrupId, SyrupDef> = {
+  maple: {
+    id: 'maple',
+    name: 'Maple',
+    emoji: '🍁',
+    price: 0,
+    color: 0xb35d1e,
+    bottleColor: 0xdfb174,
+    capColor: 0xc46344,
+    desc: 'Amber woodland syrup. Glossy, sticky, iconic.',
+  },
+  chocolate: {
+    id: 'chocolate',
+    name: 'Fudge',
+    emoji: '🤎',
+    price: 35,
+    color: 0x452616,
+    bottleColor: 0x6b402a,
+    capColor: 0xfaf3e6,
+    desc: 'Thick chocolate fudge drizzle for sugar fiends.',
+  },
+  berry: {
+    id: 'berry',
+    name: 'Berry',
+    emoji: '🍓',
+    price: 45,
+    color: 0xc94264,
+    bottleColor: 0xe37c94,
+    capColor: 0x6d8768,
+    desc: 'Tangy pink berry coulis that looks cute even on the table.',
+  },
+};
+
+export const SYRUP_LIST: SyrupDef[] = Object.values(SYRUPS);
+
+export const TOPPINGS: Record<ToppingId, ToppingDef> = {
+  butter: {
+    id: 'butter',
+    name: 'Butter',
+    emoji: '🧈',
+    price: 0,
+    mass: 0.7,
+    restitution: 0.25,
+    radius: 0.14,
+    height: 0.08,
+    primaryColor: 0xf7da72,
+    accentColor: 0xffeaa1,
+    desc: 'A classy little square of salted butter.',
+  },
+  strawberry: {
+    id: 'strawberry',
+    name: 'Berry',
+    emoji: '🍓',
+    price: 0,
+    mass: 0.55,
+    restitution: 0.34,
+    radius: 0.13,
+    height: 0.15,
+    primaryColor: 0xd94552,
+    accentColor: 0x5c8a47,
+    desc: 'Juicy halved strawberries. Slightly bouncy.',
+  },
+  whipped_cream: {
+    id: 'whipped_cream',
+    name: 'Cream',
+    emoji: '☁️',
+    price: 0,
+    mass: 0.42,
+    restitution: 0.2,
+    radius: 0.16,
+    height: 0.18,
+    primaryColor: 0xfffaf0,
+    accentColor: 0xf2e8d7,
+    desc: 'Fluffy swirl cloud. Surprisingly good stack base.',
+  },
+  blueberry: {
+    id: 'blueberry',
+    name: 'Blueberry',
+    emoji: '🫐',
+    price: 30,
+    mass: 0.38,
+    restitution: 0.42,
+    radius: 0.1,
+    height: 0.1,
+    primaryColor: 0x45588c,
+    accentColor: 0x6f85bd,
+    desc: 'Tiny bouncy orbs that love rolling off towers.',
+  },
+  banana: {
+    id: 'banana',
+    name: 'Banana',
+    emoji: '🍌',
+    price: 35,
+    mass: 0.5,
+    restitution: 0.28,
+    radius: 0.14,
+    height: 0.07,
+    primaryColor: 0xfae7a8,
+    accentColor: 0xe6bf47,
+    desc: 'Cozy sliced rounds. Stack like polite poker chips.',
+  },
+  ice_cream: {
+    id: 'ice_cream',
+    name: 'Gelato',
+    emoji: '🍨',
+    price: 55,
+    mass: 0.85,
+    restitution: 0.22,
+    radius: 0.18,
+    height: 0.2,
+    primaryColor: 0xfff1d9,
+    accentColor: 0xe6a1b0,
+    desc: 'Big wobbly scoop. Instant tower drama.',
+  },
+  fried_egg: {
+    id: 'fried_egg',
+    name: 'Fried Egg',
+    emoji: '🍳',
+    price: 50,
+    wildcard: true,
+    mass: 0.65,
+    restitution: 0.16,
+    radius: 0.18,
+    height: 0.07,
+    primaryColor: 0xfffdf5,
+    accentColor: 0xf2a922,
+    desc: 'Sunny-side-up chaos for brunch-brained critters.',
+  },
+  cheese_wedge: {
+    id: 'cheese_wedge',
+    name: 'Cheese',
+    emoji: '🧀',
+    price: 60,
+    wildcard: true,
+    mass: 0.82,
+    restitution: 0.26,
+    radius: 0.16,
+    height: 0.13,
+    primaryColor: 0xf4c245,
+    accentColor: 0xd99b1e,
+    desc: 'Sharp Swiss wedge. Questions will be asked.',
+  },
+  mystery_sprinkles: {
+    id: 'mystery_sprinkles',
+    name: 'Mystery',
+    emoji: '✨',
+    price: 75,
+    wildcard: true,
+    mass: 0.5,
+    restitution: 0.38,
+    radius: 0.14,
+    height: 0.12,
+    primaryColor: 0xff89b5,
+    accentColor: 0x7fd8be,
+    desc: 'Sparkly confetti cluster. Boosts bonus tips wildly!',
+  },
+};
+
+export const TOPPING_LIST: ToppingDef[] = Object.values(TOPPINGS);
+
+export const UPGRADES: Record<UpgradeId, UpgradeDef> = {
+  burn_ding: {
+    id: 'burn_ding',
+    name: 'Burn-Alert Ding',
+    emoji: '⏰',
+    price: 45,
+    desc: 'Bright amber glow and chime right before your waffle turns into charcoal.',
+  },
+  mega_syrup: {
+    id: 'mega_syrup',
+    name: 'Fancy Nozzle',
+    emoji: '🍯',
+    price: 50,
+    desc: 'Plumper glossy syrup ribbons and +20% bonus syrup tips.',
+  },
+  sticky_plate: {
+    id: 'sticky_plate',
+    name: 'Sticky Glaze Plate',
+    emoji: '🍽️',
+    price: 55,
+    desc: 'Tackier landings so wild topping towers wobble instead of bouncing off.',
+  },
+  fast_iron: {
+    id: 'fast_iron',
+    name: 'Turbo Waffle Iron',
+    emoji: '⚡',
+    price: 60,
+    desc: '25% faster cooking and a wider golden-perfect sweet spot.',
+  },
+};
+
+export const UPGRADE_LIST: UpgradeDef[] = Object.values(UPGRADES);
+
+export const DECORS: Record<DecorId, DecorDef> = {
+  potted_plant: {
+    id: 'potted_plant',
+    name: 'Counter Monstera',
+    emoji: '🪴',
+    price: 35,
+    desc: 'Adds a cozy potted plant in terracotta right on your sill.',
+  },
+  fairy_lights: {
+    id: 'fairy_lights',
+    name: 'Fairy Lights',
+    emoji: '💡',
+    price: 45,
+    desc: 'Warm twinkling string lights glowing across the order window.',
+  },
+  lofi_radio: {
+    id: 'lofi_radio',
+    name: 'Mint Lo-Fi Radio',
+    emoji: '📻',
+    price: 65,
+    desc: 'Retro radio with gentle bobbing music notes and extra cozy chimes.',
+  },
+  lucky_cat: {
+    id: 'lucky_cat',
+    name: 'Golden Lucky Cat',
+    emoji: '🐱',
+    price: 80,
+    desc: 'Waving Maneki-neko on the counter granting +15% tips on every order!',
+  },
+};
+
+export const DECOR_LIST: DecorDef[] = Object.values(DECORS);
+
+export const SAVE_STORAGE_KEY = 'waffle_wobble_save_v1';
+
+export function createDefaultSave(): SaveData {
+  return {
+    day: 1,
+    coins: 0,
+    unlockedBatters: ['vanilla'],
+    unlockedSyrups: ['maple'],
+    unlockedToppings: ['butter', 'strawberry', 'whipped_cream'],
+    upgrades: [],
+    decor: [],
+    sfxEnabled: true,
+    bgmEnabled: true,
+    hintsEnabled: true,
+    completedFirstOrder: false,
+    totalServed: 0,
+  };
+}
