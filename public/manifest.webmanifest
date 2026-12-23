@@ -1,0 +1,11 @@
+{
+  "name": "Waffle Wobble",
+  "short_name": "WaffleWobble",
+  "description": "A cozy, slapstick 3D waffle café simulator with quirky animal regulars.",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F4E9D6",
+  "theme_color": "#F4E9D6",
+  "icons": []
+}
