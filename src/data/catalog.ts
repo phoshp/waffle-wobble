@@ -85,13 +85,13 @@ export const SYRUPS: Record<SyrupId, SyrupDef> = {
   },
   berry: {
     id: 'berry',
-    name: 'Berry',
-    emoji: '🍓',
+    name: 'Berry Glaze',
+    emoji: '🍒',
     price: 45,
     color: 0xc94264,
     bottleColor: 0xe37c94,
     capColor: 0x6d8768,
-    desc: 'Tangy pink berry coulis that looks cute even on the table.',
+    desc: 'Tangy ruby berry coulis that flows glossy across every pocket.',
   },
 };
 
@@ -113,7 +113,7 @@ export const TOPPINGS: Record<ToppingId, ToppingDef> = {
   },
   strawberry: {
     id: 'strawberry',
-    name: 'Berry',
+    name: 'Strawberry',
     emoji: '🍓',
     price: 0,
     mass: 0.55,

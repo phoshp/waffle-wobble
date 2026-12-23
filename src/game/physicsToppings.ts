@@ -476,6 +476,51 @@ export class ToppingPhysicsSystem {
     }
   }
 
+  /** Called on each customer chomp: spawns crunchy golden waffle crumbs and eats stacked toppings! */
+  public consumeWaffleBite(biteCenter: THREE.Vector3, finalBite: boolean): void {
+    // Spawn lively golden crumb particles popping out of the bite
+    const crumbColors = [0xd99238, 0xf2c86b, 0xb86d22];
+    for (let i = 0; i < 7; i++) {
+      const m = new THREE.Mesh(
+        this.starGeo,
+        new THREE.MeshBasicMaterial({ color: crumbColors[i % crumbColors.length] }),
+      );
+      m.position.set(
+        biteCenter.x + (Math.random() - 0.5) * 0.18,
+        biteCenter.y + 0.12,
+        biteCenter.z + (Math.random() - 0.5) * 0.16,
+      );
+      m.scale.setScalar(0.65);
+      this.scene.add(m);
+      const ang = Math.random() * Math.PI * 2;
+      this.stars.push({
+        mesh: m,
+        vel: new THREE.Vector3(
+          Math.cos(ang) * (0.65 + Math.random() * 0.6),
+          1.25 + Math.random() * 0.85,
+          Math.sin(ang) * 0.55 + 0.35,
+        ),
+        age: 0,
+        maxAge: 0.52,
+      });
+    }
+
+    // Munch stuck toppings one-by-one (or finish all remaining on final bite)
+    let removed = 0;
+    for (let i = this.entities.length - 1; i >= 0; i--) {
+      const e = this.entities[i];
+      if (!e.stuckOnWaffle) continue;
+      if (finalBite || removed < 1) {
+        this.world.removeBody(e.body);
+        this.scene.remove(e.mesh);
+        this.entities.splice(i, 1);
+        removed++;
+      } else {
+        e.squashSpring.impulse(-2.2);
+      }
+    }
+  }
+
   public clearAll(): void {
     this.cancelGrab();
     for (const e of this.entities) {

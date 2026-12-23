@@ -26,14 +26,14 @@ import type {
 import { AnimalCustomer } from './animalBuilder';
 import { ToppingPhysicsSystem } from './physicsToppings';
 import { UnderCounterPigeon } from './pigeonBin';
-import { CafeScene, HATCH_HOME, PLATE_HOME } from './scene';
+import { CafeScene, PLATE_HOME } from './scene';
 import { evaluateServedWaffle } from './scoring';
 import { WaffleIronSystem } from './waffleIron';
 import { CounterWorkbench } from './workbench';
 
 const DAY_DURATION_SECONDS = 155;
 
-type DragMode = 'none' | 'pitcher' | 'syrup' | 'topping' | 'plate';
+type DragMode = 'none' | 'pitcher' | 'syrup' | 'topping';
 
 export class WaffleWobbleEngine {
   private readonly canvas: HTMLCanvasElement;
@@ -65,15 +65,12 @@ export class WaffleWobbleEngine {
   private lastFrameTime = 0;
   private totalTime = 0;
   private toastTimeout: number | null = null;
-  private reactionTimeout: number | null = null;
+  private serveTimers: number[] = [];
 
   // Unified physical pointer state
   private pointerDown = false;
   private dragMode: DragMode = 'none';
   private activePointerId = -1;
-  private dragStartClientY = 0;
-  private dragPlateLastDx = 0;
-  private dragPlateLastDz = 0;
 
   private readonly el: {
     hudTop: HTMLElement;
@@ -233,6 +230,7 @@ export class WaffleWobbleEngine {
     this.iron.onWaffleLanded = (info) => {
       this.sound.play('waffle_pop', 0.85);
       this.toppings.setWaffleCollider(true, info.radius, info.thickness, info.topY);
+      this.workbench.setWaffleBounds(true, info.radius, info.topY);
       this.cafe.setBellReady(true);
       this.cafe.setCameraMode('plate');
       this.syncOrderChips();
@@ -400,9 +398,6 @@ export class WaffleWobbleEngine {
       this.canvas.setPointerCapture(e.pointerId);
       this.pointerDown = true;
       this.dragMode = 'none';
-      this.dragStartClientY = e.clientY;
-      this.dragPlateLastDx = 0;
-      this.dragPlateLastDz = 0;
 
       const hit = this.raycastDiegeticObject(e.clientX, e.clientY);
       if (!hit) return;
@@ -422,12 +417,12 @@ export class WaffleWobbleEngine {
         return;
       }
 
-      // 2. Physical Syrup Squeeze Bottle -> lift & invert to drizzle glossy ribbons!
+      // 2. Physical Syrup Squeeze Bottle -> lift & invert to pour real fluid syrup!
       if (role === 'syrup' && id) {
         const pt = this.raycastCounterPlane(e.clientX, e.clientY, 0.2);
         this.workbench.beginSyrupGrab(
           id as SyrupId,
-          pt ?? new THREE.Vector3(0.6, 0.5, 0.78),
+          pt ?? new THREE.Vector3(0.6, 0.5, 0.9),
         );
         this.sound.play('ui_pop', 0.65);
         this.dragMode = 'syrup';
@@ -486,12 +481,6 @@ export class WaffleWobbleEngine {
         }
         return;
       }
-
-      // 7. Ceramic Plate with waffle -> slide upward to serve OR drag left to scraps hatch!
-      if (role === 'plate' && this.iron.cookedWaffle) {
-        this.dragMode = 'plate';
-        return;
-      }
     });
 
     this.canvas.addEventListener('pointermove', (e) => {
@@ -516,28 +505,13 @@ export class WaffleWobbleEngine {
         const yLvl = waffle ? waffle.topY : 0.14;
         const pt = this.raycastCounterPlane(e.clientX, e.clientY, yLvl);
         if (pt) {
-          this.workbench.moveSyrupGrab(pt, yLvl, waffle ? waffle.radius : 0.33, Boolean(waffle));
+          this.workbench.moveSyrupGrab(pt, yLvl, Boolean(waffle));
         }
       } else if (this.dragMode === 'topping') {
         const yLvl = this.iron.cookedWaffle ? this.iron.cookedWaffle.topY : 0.16;
         const pt = this.raycastCounterPlane(e.clientX, e.clientY, yLvl);
         if (pt) {
           this.toppings.moveGrab(pt, normY);
-        }
-      } else if (this.dragMode === 'plate' && this.iron.cookedWaffle) {
-        const pt = this.raycastCounterPlane(e.clientX, e.clientY, PLATE_HOME.y + 0.05);
-        if (pt) {
-          const dx = THREE.MathUtils.clamp(pt.x - PLATE_HOME.x, -1.2, 0.35);
-          const dz = THREE.MathUtils.clamp(pt.z - PLATE_HOME.z, -0.58, 0.15);
-          const ddx = dx - this.dragPlateLastDx;
-          const ddz = dz - this.dragPlateLastDz;
-          this.dragPlateLastDx = dx;
-          this.dragPlateLastDz = dz;
-          this.cafe.setPlateSlide(dx, 0, dz);
-          this.iron.cookedWaffle.mesh.position.x += ddx;
-          this.iron.cookedWaffle.mesh.position.z += ddz;
-          this.workbench.shiftWaffleDrops(ddx, ddz);
-          this.toppings.shiftWaffleToppings(ddx, ddz);
         }
       }
     });
@@ -561,24 +535,6 @@ export class WaffleWobbleEngine {
         this.toppings.releaseGrab();
         this.syncOrderChips();
         this.syncHintPill();
-      } else if (this.dragMode === 'plate' && this.iron.cookedWaffle) {
-        const curX = PLATE_HOME.x + this.dragPlateLastDx;
-        const curZ = PLATE_HOME.z + this.dragPlateLastDz;
-        const distToHatch = Math.hypot(curX - HATCH_HOME.x, curZ - HATCH_HOME.z);
-        const slidUp = this.dragStartClientY - e.clientY > 65 || this.dragPlateLastDz < -0.32;
-
-        if (distToHatch < 0.62) {
-          this.triggerPigeonScrap();
-        } else if (slidUp) {
-          this.serveCurrentWaffle();
-        } else {
-          // Gently snap plate & waffle back to marble spot
-          this.cafe.setPlateSlide(0, 0, 0);
-          this.iron.cookedWaffle.mesh.position.x -= this.dragPlateLastDx;
-          this.iron.cookedWaffle.mesh.position.z -= this.dragPlateLastDz;
-          this.workbench.shiftWaffleDrops(-this.dragPlateLastDx, -this.dragPlateLastDz);
-          this.toppings.shiftWaffleToppings(-this.dragPlateLastDx, -this.dragPlateLastDz);
-        }
       }
 
       this.dragMode = 'none';
@@ -606,7 +562,6 @@ export class WaffleWobbleEngine {
       this.cafe.bellHitMesh,
       this.pigeon.hitMesh,
       this.iron.hitMesh,
-      this.cafe.plateHitMesh,
     ];
     const hits = this.raycaster.intersectObjects(targets, false);
     if (hits.length === 0) return null;
@@ -741,14 +696,19 @@ export class WaffleWobbleEngine {
     this.cafe.setCameraMode('overview');
   }
 
-  private clearCounter(): void {
-    if (this.reactionTimeout !== null) {
-      window.clearTimeout(this.reactionTimeout);
-      this.reactionTimeout = null;
+  private clearServeTimers(): void {
+    for (const id of this.serveTimers) {
+      window.clearTimeout(id);
     }
+    this.serveTimers.length = 0;
+  }
+
+  private clearCounter(): void {
+    this.clearServeTimers();
     this.workbench.endPitcherGrab();
     this.workbench.endSyrupGrab();
     this.workbench.clearSyrup();
+    this.workbench.setWaffleBounds(false, 0.34, 0.2);
     this.iron.clearCookedWaffle();
     this.iron.resetIron();
     this.toppings.clearAll();
@@ -766,6 +726,7 @@ export class WaffleWobbleEngine {
       this.iron.clearCookedWaffle();
       this.iron.resetIron();
       this.workbench.clearSyrup();
+      this.workbench.setWaffleBounds(false, 0.34, 0.2);
       this.toppings.clearAll();
       this.toppings.setWaffleCollider(false, 0.34, 0.12, 0.2);
       this.cafe.setBellReady(false);
@@ -781,6 +742,7 @@ export class WaffleWobbleEngine {
     const cust = this.currentCustomer;
     if (!waffle || !cust) return;
 
+    this.clearServeTimers();
     this.workbench.endPitcherGrab();
     this.workbench.endSyrupGrab();
     this.toppings.cancelGrab();
@@ -791,19 +753,16 @@ export class WaffleWobbleEngine {
     this.el.orderBubble.classList.add('hidden');
     this.el.hintPill.classList.add('hidden');
 
-    // Slide plate cleanly toward customer sill
-    const targetDx = -0.35;
-    const targetDz = -0.52;
-    const remDx = targetDx - this.dragPlateLastDx;
-    const remDz = targetDz - this.dragPlateLastDz;
+    // Slide served plate cleanly up in front of the customer sill so we can watch them eat it!
+    const targetDx = -0.44;
+    const targetDz = -0.68;
     this.cafe.setPlateSlide(targetDx, 0, targetDz);
-    waffle.mesh.position.x += remDx;
-    waffle.mesh.position.z += remDz;
-    this.workbench.shiftWaffleDrops(remDx, remDz);
-    this.toppings.shiftWaffleToppings(remDx, remDz);
-    this.dragPlateLastDx = 0;
-    this.dragPlateLastDz = 0;
+    waffle.mesh.position.x = PLATE_HOME.x + targetDx;
+    waffle.mesh.position.z = PLATE_HOME.z + targetDz;
+    this.workbench.shiftWaffleDrops(targetDx, targetDz);
+    this.toppings.shiftWaffleToppings(targetDx, targetDz);
 
+    // Snapshot waffle & order report BEFORE the customer starts munching it!
     const tStats = this.toppings.getStats();
     const patienceRatio = THREE.MathUtils.clamp(
       1 - this.customerWaitTime / cust.patienceSeconds,
@@ -831,63 +790,108 @@ export class WaffleWobbleEngine {
       this.save.decor.includes('lucky_cat'),
     );
 
-    const earned = reaction.baseCoins + reaction.tipCoins;
-    this.save.coins += earned;
-    this.save.totalServed += 1;
-    if (!this.save.completedFirstOrder) {
-      this.save.completedFirstOrder = true;
-    }
-    this.persistSave();
-    this.el.hudCoinsVal.textContent = String(this.save.coins);
-
-    this.daySummary.servedCount += 1;
-    this.daySummary.salesCoins += reaction.baseCoins;
-    this.daySummary.tipCoins += reaction.tipCoins;
-    this.daySummary.faceBonks += report.faceBonks;
-    if (reaction.isDisaster) this.daySummary.disasters += 1;
-    this.daySummary.starSum += reaction.stars;
-    this.daySummary.reviews.push(reaction.review);
-
     this.cafe.setCameraMode('reaction');
     this.customer.setLookTarget(null);
-    this.customer.triggerReaction(reaction.reactionAnim);
 
+    const biteCenter = new THREE.Vector3(
+      PLATE_HOME.x + targetDx,
+      PLATE_HOME.y + 0.14,
+      PLATE_HOME.z + targetDz,
+    );
+
+    const showVerdictAndScore = () => {
+      const earned = reaction.baseCoins + reaction.tipCoins;
+      this.save.coins += earned;
+      this.save.totalServed += 1;
+      if (!this.save.completedFirstOrder) {
+        this.save.completedFirstOrder = true;
+      }
+      this.persistSave();
+      this.el.hudCoinsVal.textContent = String(this.save.coins);
+
+      this.daySummary.servedCount += 1;
+      this.daySummary.salesCoins += reaction.baseCoins;
+      this.daySummary.tipCoins += reaction.tipCoins;
+      this.daySummary.faceBonks += report.faceBonks;
+      if (reaction.isDisaster) this.daySummary.disasters += 1;
+      this.daySummary.starSum += reaction.stars;
+      this.daySummary.reviews.push(reaction.review);
+
+      this.customer.triggerReaction(reaction.reactionAnim);
+
+      if (reaction.reactionAnim === 'reactCatBat') {
+        this.sound.play('voice_grumpy', 0.9);
+        this.sound.play('plate_smash', 0.95);
+        this.cafe.triggerShake(0.11, 0.35);
+        this.toppings.flingPlateOffCounter(this.cafe.plateGroup, waffle.mesh);
+      } else if (
+        reaction.reactionAnim === 'reactHappy' ||
+        reaction.reactionAnim === 'reactPigeonFeast'
+      ) {
+        this.sound.play(
+          reaction.reactionAnim === 'reactPigeonFeast' ? 'pigeon_coo' : 'voice_happy',
+          0.85,
+        );
+        this.sound.play('cash_register', 0.78);
+      } else if (reaction.reactionAnim === 'reactZen') {
+        this.sound.play('voice_zen', 0.85);
+        this.sound.play('cash_register', 0.65);
+      } else {
+        this.sound.play('voice_grumpy', 0.85);
+      }
+
+      this.el.reactionStars.textContent =
+        '★'.repeat(reaction.stars) + '☆'.repeat(5 - reaction.stars);
+      this.el.reactionText.textContent = `"${reaction.reactionLine}"`;
+      this.el.reactionTags.innerHTML = reaction.comedyTags
+        .map((t) => `<span class="comedy-tag${t.good ? ' good' : ''}">${t.label}</span>`)
+        .join('');
+      this.el.reactionPayout.textContent = `+${earned} coins${reaction.tipCoins > 0 ? ` (incl. ${reaction.tipCoins} tip)` : ''}`;
+      this.el.reactionBanner.classList.remove('hidden');
+
+      this.ordersThisDay += 1;
+
+      this.serveTimers.push(
+        window.setTimeout(() => {
+          this.el.reactionBanner.classList.add('hidden');
+          this.customer.walkOut(() => {
+            if (this.closingTriggered) {
+              this.finishDay();
+            } else {
+              this.phase = 'playing';
+              this.spawnNextCustomer();
+            }
+          });
+        }, 2350),
+      );
+    };
+
+    // STAGE 1: Watch the customer actually eat / taste the waffle BEFORE scoring!
     if (reaction.reactionAnim === 'reactCatBat') {
-      this.sound.play('voice_grumpy', 0.9);
-      this.sound.play('plate_smash', 0.95);
-      this.cafe.triggerShake(0.11, 0.35);
-      this.toppings.flingPlateOffCounter(this.cafe.plateGroup, waffle.mesh);
-    } else if (reaction.reactionAnim === 'reactHappy' || reaction.reactionAnim === 'reactPigeonFeast') {
-      this.sound.play(reaction.reactionAnim === 'reactPigeonFeast' ? 'pigeon_coo' : 'voice_happy', 0.85);
-      this.sound.play('cash_register', 0.78);
-    } else if (reaction.reactionAnim === 'reactZen') {
-      this.sound.play('voice_zen', 0.85);
-      this.sound.play('cash_register', 0.65);
+      // Dramatic cat leans in, sniffs suspiciously, then BATS the plate flying!
+      this.customer.startSniffing();
+      this.serveTimers.push(window.setTimeout(showVerdictAndScore, 780));
     } else {
-      this.sound.play('voice_grumpy', 0.85);
+      this.customer.startEating();
+      // 3 lively chomp bites with crumbs, sound, and shrinking waffle/syrup/toppings!
+      const biteSchedule = [
+        { delay: 420, remain: 0.72, final: false },
+        { delay: 960, remain: 0.42, final: false },
+        { delay: 1480, remain: 0.0, final: true },
+      ];
+      for (const b of biteSchedule) {
+        this.serveTimers.push(
+          window.setTimeout(() => {
+            this.sound.play(b.final ? 'waffle_pop' : 'topping_boing', 0.65);
+            this.iron.setEatBiteScale(b.remain);
+            this.workbench.eatSyrupBite(b.remain);
+            this.toppings.consumeWaffleBite(biteCenter, b.final);
+          }, b.delay),
+        );
+      }
+      // STAGE 2: Show verdict, reaction & coin score AFTER finishing the meal!
+      this.serveTimers.push(window.setTimeout(showVerdictAndScore, 1880));
     }
-
-    this.el.reactionStars.textContent = '★'.repeat(reaction.stars) + '☆'.repeat(5 - reaction.stars);
-    this.el.reactionText.textContent = `"${reaction.reactionLine}"`;
-    this.el.reactionTags.innerHTML = reaction.comedyTags
-      .map((t) => `<span class="comedy-tag${t.good ? ' good' : ''}">${t.label}</span>`)
-      .join('');
-    this.el.reactionPayout.textContent = `+${earned} coins${reaction.tipCoins > 0 ? ` (incl. ${reaction.tipCoins} tip)` : ''}`;
-    this.el.reactionBanner.classList.remove('hidden');
-
-    this.ordersThisDay += 1;
-
-    this.reactionTimeout = window.setTimeout(() => {
-      this.el.reactionBanner.classList.add('hidden');
-      this.customer.walkOut(() => {
-        if (this.closingTriggered) {
-          this.finishDay();
-        } else {
-          this.phase = 'playing';
-          this.spawnNextCustomer();
-        }
-      });
-    }, 2400);
   }
 
   private finishDay(): void {
@@ -1138,7 +1142,7 @@ export class WaffleWobbleEngine {
       } else if (missingTop) {
         msg = 'Drag toppings from ceramic bowls onto waffle!';
       } else {
-        msg = 'Tap the brass bell (or slide plate up) to serve!';
+        msg = 'Tap the brass bell to serve!';
       }
     }
 

@@ -297,7 +297,7 @@ export function createSyrupLabelTexture(id: SyrupId): THREE.CanvasTexture {
   const [c, ctx] = makeCanvas(256, 128);
   const bg = id === 'maple' ? '#FAF1DF' : id === 'chocolate' ? '#F3E5D5' : '#FDF0F2';
   const accent = id === 'maple' ? '#B35D1E' : id === 'chocolate' ? '#4A2817' : '#C64062';
-  const title = id === 'maple' ? 'MAPLE' : id === 'chocolate' ? 'FUDGE' : 'BERRY';
+  const title = id === 'maple' ? 'MAPLE' : id === 'chocolate' ? 'FUDGE' : 'GLAZE';
 
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, 256, 128);

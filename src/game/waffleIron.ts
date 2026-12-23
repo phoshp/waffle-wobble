@@ -190,13 +190,12 @@ function createHighResWaffleMesh(
   capGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
   capGeo.computeVertexNormals();
 
-  const capMat = new THREE.MeshPhysicalMaterial({
+  const capMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     bumpMap,
     bumpScale: 0.011,
     roughness: doneness === 'burnt' ? 0.94 : doneness === 'raw' ? 0.45 : 0.78,
-    clearcoat: doneness === 'golden' ? 0.06 : doneness === 'raw' ? 0.25 : 0.02,
-    clearcoatRoughness: 0.65,
+    metalness: 0.02,
   });
   const capMesh = new THREE.Mesh(capGeo, capMat);
   capMesh.castShadow = true;
@@ -223,7 +222,7 @@ export class WaffleIronSystem {
   private readonly heatGlowMat: THREE.MeshStandardMaterial;
   private readonly handleGlowMat: THREE.MeshStandardMaterial;
   private readonly batterBlobGroup: THREE.Group;
-  private readonly batterBlobMat: THREE.MeshPhysicalMaterial;
+  private readonly batterBlobMat: THREE.MeshStandardMaterial;
   private readonly overflowBlobs: THREE.Mesh[] = [];
   private readonly crumbBump: THREE.CanvasTexture;
   private readonly steamPuffs: SteamPuff[] = [];
@@ -270,12 +269,10 @@ export class WaffleIronSystem {
     this.group.add(shadow);
 
     // Retro Sage-Mint Enamel + Cream Accent + Chrome Hardware Materials
-    const enamelMat = new THREE.MeshPhysicalMaterial({
+    const enamelMat = new THREE.MeshStandardMaterial({
       color: '#8BB9A6',
-      roughness: 0.24,
-      metalness: 0.1,
-      clearcoat: 0.72,
-      clearcoatRoughness: 0.18,
+      roughness: 0.22,
+      metalness: 0.14,
     });
     const creamTrimMat = new THREE.MeshStandardMaterial({ color: '#FAF2E3', roughness: 0.32 });
     const chromeMat = new THREE.MeshStandardMaterial({
@@ -457,11 +454,10 @@ export class WaffleIronSystem {
     this.batterBlobGroup.visible = false;
     this.group.add(this.batterBlobGroup);
 
-    this.batterBlobMat = new THREE.MeshPhysicalMaterial({
+    this.batterBlobMat = new THREE.MeshStandardMaterial({
       color: BATTERS.vanilla.liquidHex,
       roughness: 0.18,
-      clearcoat: 0.65,
-      clearcoatRoughness: 0.18,
+      metalness: 0.04,
     });
     const pool = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.29, 0.045, 24), this.batterBlobMat);
     pool.position.y = 0.02;
@@ -561,6 +557,7 @@ export class WaffleIronSystem {
     this.state = 'popped';
 
     const waffleInfo = this.buildCookedWaffle();
+    this.eatScale = 1;
     waffleInfo.mesh.position.set(IRON_HOME.x, IRON_HOME.y + 0.22, IRON_HOME.z);
     this.scene.add(waffleInfo.mesh);
     this.cookedWaffle = waffleInfo;
@@ -573,8 +570,18 @@ export class WaffleIronSystem {
     return waffleInfo;
   }
 
+  private eatScale = 1;
+
   public triggerWaffleWobble(strength = 1.6): void {
     this.waffleBounce.impulse(-strength);
+  }
+
+  public setEatBiteScale(ratio: number): void {
+    this.eatScale = Math.max(0, ratio);
+    this.waffleBounce.impulse(-2.2);
+    if (this.cookedWaffle && ratio <= 0.02) {
+      this.cookedWaffle.mesh.visible = false;
+    }
   }
 
   private buildCookedWaffle(): CookedWaffleInfo {
@@ -798,9 +805,14 @@ export class WaffleIronSystem {
         this.onWaffleLanded?.(this.cookedWaffle);
       }
     } else if (this.cookedWaffle) {
-      // Live juicy squash-and-stretch wobble whenever waffle lands or toppings drop onto it!
+      // Live juicy squash-and-stretch wobble + customer eating bite shrink!
       const wb = this.waffleBounce.update(dt);
-      this.cookedWaffle.mesh.scale.set(1 - wb * 0.075, 1 + wb * 0.11, 1 - wb * 0.075);
+      const es = this.eatScale;
+      this.cookedWaffle.mesh.scale.set(
+        (1 - wb * 0.075) * es,
+        (1 + wb * 0.11) * es,
+        (1 - wb * 0.075) * es,
+      );
     }
 
     // Lingering smoke if burnt waffle sits on plate

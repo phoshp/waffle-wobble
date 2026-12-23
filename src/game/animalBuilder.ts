@@ -8,6 +8,8 @@ type AnimState =
   | 'idle'
   | 'impatient'
   | 'bonked'
+  | 'eating'
+  | 'sniffing'
   | ReactionAnim
   | 'walkOut';
 
@@ -514,6 +516,16 @@ export class AnimalCustomer {
     }
   }
 
+  public startEating(): void {
+    this.animState = 'eating';
+    this.stateTime = 0;
+  }
+
+  public startSniffing(): void {
+    this.animState = 'sniffing';
+    this.stateTime = 0;
+  }
+
   public triggerReaction(anim: ReactionAnim): void {
     this.animState = anim;
     this.stateTime = 0;
@@ -555,8 +567,8 @@ export class AnimalCustomer {
           ? 1.42
           : this.animState === 'reactZen' || blink
             ? 0.16
-            : this.animState === 'reactHappy'
-              ? 0.55
+            : this.animState === 'reactHappy' || this.animState === 'eating'
+              ? 0.58
               : 1.0;
       this.eyeL.scale.y = THREE.MathUtils.lerp(this.eyeL.scale.y, eyeScaleY, 0.35);
       this.eyeR.scale.y = THREE.MathUtils.lerp(this.eyeR.scale.y, eyeScaleY, 0.35);
@@ -564,7 +576,10 @@ export class AnimalCustomer {
 
     // Expressive eyebrows
     if (this.browL && this.browR) {
-      const angry = this.animState === 'reactCatBat' || this.animState === 'reactDisgust';
+      const angry =
+        this.animState === 'reactCatBat' ||
+        this.animState === 'reactDisgust' ||
+        this.animState === 'sniffing';
       const worried = this.animState === 'impatient' || this.animState === 'bonked';
       this.browL.visible = angry || worried;
       this.browR.visible = angry || worried;
@@ -572,9 +587,11 @@ export class AnimalCustomer {
       this.browR.rotation.z = Math.PI / 2 + (angry ? 0.45 : -0.34);
     }
 
-    // Animated Smile vs Shocked-Gasp Mouth!
+    // Animated Smile vs Shocked/Chomping Mouth!
     if (this.smileMesh && this.gaspMesh) {
+      const chompOpen = this.animState === 'eating' && Math.sin(this.stateTime * 16) > 0.15;
       const shocked =
+        chompOpen ||
         this.animState === 'bonked' ||
         this.animState === 'reactDisgust' ||
         this.animState === 'reactCatBat';
@@ -597,9 +614,10 @@ export class AnimalCustomer {
     this.curLookYaw = THREE.MathUtils.lerp(this.curLookYaw, targetYaw, lookDamp);
     this.curLookPitch = THREE.MathUtils.lerp(this.curLookPitch, targetPitch, lookDamp);
 
-    // Reset arm base transforms before per-state motion
+    // Reset arm & lean transforms before per-state motion
     if (this.pawL) this.pawL.rotation.set(0, 0, 0);
     if (this.pawR) this.pawR.rotation.set(0, 0, 0);
+    this.bodyPivot.rotation.x = THREE.MathUtils.lerp(this.bodyPivot.rotation.x, 0, dt * 8);
 
     switch (this.animState) {
       case 'walkIn': {
@@ -633,9 +651,25 @@ export class AnimalCustomer {
           this.curLookYaw,
           Math.sin(this.elapsed * 4.5) * 0.08,
         );
-        // Cute alternating paw drumming on the window sill!
         if (this.pawL) this.pawL.rotation.x = Math.max(0, Math.sin(this.elapsed * 10)) * -0.22;
         if (this.pawR) this.pawR.rotation.x = Math.max(0, Math.sin(this.elapsed * 10 + Math.PI)) * -0.22;
+        break;
+      }
+      case 'eating': {
+        // Enthusiastic forward lean + lively chomp head-bobs + happy paws near the served plate!
+        this.bodyPivot.rotation.x = THREE.MathUtils.lerp(this.bodyPivot.rotation.x, 0.24, dt * 9);
+        const chomp = Math.sin(this.stateTime * 16);
+        this.bodyPivot.position.y = -0.04 + Math.abs(chomp) * 0.05;
+        this.headGroup.rotation.set(0.28 + chomp * 0.16, 0, Math.sin(this.stateTime * 8) * 0.09);
+        if (this.pawL) this.pawL.rotation.set(-0.32 + chomp * 0.14, 0.18, 0);
+        if (this.pawR) this.pawR.rotation.set(-0.32 - chomp * 0.14, -0.18, 0);
+        break;
+      }
+      case 'sniffing': {
+        // Suspicious cat lean-in & sniff right before dramatic plate-batting!
+        this.bodyPivot.rotation.x = THREE.MathUtils.lerp(this.bodyPivot.rotation.x, 0.2, dt * 8);
+        this.headGroup.rotation.set(0.26 + Math.sin(this.stateTime * 22) * 0.06, 0, 0.08);
+        this.bodyPivot.position.y = -0.02;
         break;
       }
       case 'bonked': {

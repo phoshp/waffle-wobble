@@ -50,8 +50,8 @@ const CAMERA_POSES: Record<CameraMode, CameraPose> = {
     target: new THREE.Vector3(0.03, 0.68, 0.26),
   },
   reaction: {
-    pos: new THREE.Vector3(0.0, 2.1, 3.42),
-    target: new THREE.Vector3(0.0, 1.02, -1.35),
+    pos: new THREE.Vector3(0.0, 2.32, 3.55),
+    target: new THREE.Vector3(0.0, 0.78, -1.18),
   },
 };
 
@@ -121,7 +121,7 @@ export class CafeScene {
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#CBE5F2');
@@ -404,11 +404,10 @@ export class CafeScene {
     // Inlaid Cream Carrara Marble Pastry Slab under Plate & Bell (y top = 0.018)
     const marbleSlab = new THREE.Mesh(
       new THREE.BoxGeometry(1.24, 0.018, 0.94),
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         map: marbleTex,
         roughness: 0.22,
-        clearcoat: 0.45,
-        clearcoatRoughness: 0.18,
+        metalness: 0.05,
       }),
     );
     marbleSlab.position.set(0.56, 0.009, 0.12);
@@ -581,7 +580,7 @@ export class CafeScene {
   }
 
   private buildDustMotes(): { points: THREE.Points; phases: Float32Array } {
-    const count = 42;
+    const count = 28;
     const pos = new Float32Array(count * 3);
     const phases = new Float32Array(count);
     for (let i = 0; i < count; i++) {
@@ -596,7 +595,7 @@ export class CafeScene {
       map: createDustMoteTexture(),
       size: 0.075,
       transparent: true,
-      opacity: 0.52,
+      opacity: 0.48,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
@@ -607,15 +606,13 @@ export class CafeScene {
     const g = new THREE.Group();
     this.addContactShadow(g, 0.44, 0.002, 0.65);
 
-    // Subtle woven cork/wood trivet ring underneath
     const trivet = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.36, 0.37, 0.012, 24),
+      new THREE.CylinderGeometry(0.36, 0.37, 0.012, 20),
       new THREE.MeshStandardMaterial({ color: '#B38556', roughness: 0.9 }),
     );
     trivet.position.y = 0.006;
     g.add(trivet);
 
-    // Sculpted LatheGeometry porcelain plate profile with gentle upturned lip
     const pts = [
       new THREE.Vector2(0.001, 0.012),
       new THREE.Vector2(0.28, 0.012),
@@ -626,25 +623,23 @@ export class CafeScene {
       new THREE.Vector2(0.27, 0.005),
       new THREE.Vector2(0.001, 0.005),
     ];
-    const plateGeo = new THREE.LatheGeometry(pts, 36);
-    const plateMat = new THREE.MeshPhysicalMaterial({
+    const plateGeo = new THREE.LatheGeometry(pts, 28);
+    const plateMat = new THREE.MeshStandardMaterial({
       color: '#FCF8F0',
       roughness: 0.16,
-      clearcoat: 0.72,
-      clearcoatRoughness: 0.14,
+      metalness: 0.05,
     });
     const dish = new THREE.Mesh(plateGeo, plateMat);
     dish.castShadow = true;
     dish.receiveShadow = true;
     g.add(dish);
 
-    // Crisp hand-painted top ceramic medallion disc
     const patternDisc = new THREE.Mesh(
-      new THREE.CircleGeometry(0.39, 32),
-      new THREE.MeshPhysicalMaterial({
+      new THREE.CircleGeometry(0.39, 28),
+      new THREE.MeshStandardMaterial({
         map: createPlatePatternTexture(),
         roughness: 0.18,
-        clearcoat: 0.65,
+        metalness: 0.04,
       }),
     );
     patternDisc.rotation.x = -Math.PI / 2;
@@ -652,9 +647,8 @@ export class CafeScene {
     patternDisc.receiveShadow = true;
     g.add(patternDisc);
 
-    // Forgiving invisible hit volume for plate/waffle drag-to-serve or scrap
     const hitMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.44, 0.44, 0.28, 14),
+      new THREE.CylinderGeometry(0.44, 0.44, 0.28, 12),
       new THREE.MeshBasicMaterial({ visible: false }),
     );
     hitMesh.position.y = 0.14;

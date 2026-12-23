@@ -897,8 +897,8 @@ button:focus-visible {
   overflow-y: auto;
   background: #FFFDF8;
   border: 1.5px solid var(--paper-edge);
-  border-radius: 16px 16px 4px 4px;
-  padding: 18px 18px 24px;
+  border-radius: 18px;
+  padding: 18px 18px 20px;
   box-shadow: 0 20px 44px rgba(59, 43, 33, 0.34);
   animation: popIn 0.34s cubic-bezier(0.2, 1.25, 0.36, 1);
 }
@@ -1017,18 +1017,6 @@ button:focus-visible {
   flex-direction: column;
   gap: 8px;
   margin-top: 14px;
-}
-
-.receipt-zigzag {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 10px;
-  background:
-    linear-gradient(-45deg, transparent 7px, #FFFDF8 0),
-    linear-gradient(45deg, transparent 7px, #FFFDF8 0);
-  background-size: 14px 14px;
 }
 
 /* ---------- UPGRADE SHOP ---------- */
